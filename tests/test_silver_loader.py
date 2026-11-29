@@ -62,7 +62,6 @@ class TestConfiguration:
         }
         assert get_primary_key("orders") == "order_id"
         assert get_primary_key("customer_activity") == "user_id"
-        assert get_primary_key("customer_reviews") == "id"
 
     def test_temp_file_is_excluded(self):
         assert EXCLUDED_FILES == {"temp.parquet"}
@@ -70,7 +69,6 @@ class TestConfiguration:
     def test_expected_silver_tables_have_parquet_inputs(self):
         assert set(SILVER_TABLES) == {
             "customer_activity",
-            "customer_reviews",
             "distribution_centers",
             "events",
             "inventory_items",
@@ -260,8 +258,7 @@ class TestLoadParquetToSilver:
         load_parquet_to_silver()
 
         assert "Starting Silver Full Refresh Loading" in capsys.readouterr().out
-        expected_names = sorted(set(SILVER_TABLES) - {"customer_reviews"})
-        expected_names.append("customer_reviews")
+        expected_names = sorted(SILVER_TABLES)
         assert [call.args[1].name for call in mock_refresh.call_args_list] == [
             f"{table}.parquet" for table in expected_names
         ]

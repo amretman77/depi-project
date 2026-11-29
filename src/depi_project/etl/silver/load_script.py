@@ -10,7 +10,7 @@ from sqlalchemy import MetaData, Table, delete, inspect
 # Project Paths
 # =====================================================
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SRC_PATH = PROJECT_ROOT / "src"
 
 sys.path.insert(0, str(SRC_PATH))
@@ -37,7 +37,6 @@ TABLE_PRIMARY_KEYS = {
 }
 SILVER_TABLES = (
     "customer_activity",
-    "customer_reviews",
     "distribution_centers",
     "events",
     "inventory_items",
@@ -128,7 +127,7 @@ def load_parquet_to_silver():
 
     parquet_files = sorted(
         PARQUET_DIR.glob("*.parquet"),
-        key=lambda file: (file.name == "customer_reviews.parquet", file.name),
+        key=lambda file: file.name,
     )
 
     available_files = {file.name for file in parquet_files}

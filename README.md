@@ -116,7 +116,6 @@ flowchart TD
 | `users` | 100,000 | 12 | Customer profiles and demographics |
 | `customer_activity` | 79,894 | 4 | Derived: first/last order dates per user |
 | `products` | 29,120 | 8 | Product catalog |
-| `customer_reviews` | 11,266 | 9 | Product reviews and ratings |
 | `distribution_centers` | 10 | 2 | Warehouse locations |
 
 > **Total: ~3.4 million cleaned records**
