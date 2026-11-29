@@ -1,6 +1,6 @@
 """Tests for depi_project.etl.bronze.loader module."""
 
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -59,3 +59,19 @@ class TestLoadTable:
 
         assert result.empty
         assert list(result.columns) == ["id", "name"]
+
+    def test_rejects_invalid_schema_identifier(self):
+        with pytest.raises(ValueError, match="Invalid schema name"):
+            load_table('bronze"; DROP TABLE users; --', "users")
+
+    def test_rejects_invalid_table_identifier(self):
+        with pytest.raises(ValueError, match="Invalid table name"):
+            load_table("bronze", "users; DROP TABLE users")
+
+    def test_rejects_non_string_identifier(self):
+        with pytest.raises(ValueError, match="Invalid table name"):
+            load_table("bronze", None)
+
+    def test_rejects_empty_identifier(self):
+        with pytest.raises(ValueError, match="Invalid schema name"):
+            load_table("", "users")

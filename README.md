@@ -54,7 +54,7 @@ This project builds a **data warehouse** for a fictional e-commerce platform as 
 | **Parquet Intermediate Storage** | Cleaned data stored as compressed Parquet files between layers |
 | **Reusable Cleaning Library** | Python module with type-checking, duplicate detection, and validity checks |
 | **Transactional Loads** | Data and watermark updates happen atomically in a single transaction |
-| **Unit Tests** | 60 pytest tests covering cleaning functions, DB connection, and ETL loaders |
+| **Unit Tests** | 111 pytest tests covering cleaning functions, cleaning modules, DB connection, and ETL loaders |
 
 ---
 
@@ -199,7 +199,15 @@ The `cleaning/check.py` module provides reusable validation functions:
 depi-project/
 ├── 📂 src/depi_project/           # Main Python package
 │   ├── cleaning/
-│   │   └── check.py               # Data validation & cleaning functions
+│   │   ├── check.py               # Data validation & cleaning functions
+│   │   ├── distribution_centers.py
+│   │   ├── events.py
+│   │   ├── inventory_items.py
+│   │   ├── order_items.py
+│   │   ├── orders.py
+│   │   ├── products.py
+│   │   ├── user_info.py
+│   │   └── users.py
 │   ├── dbconnection/
 │   │   └── connection.py           # SQLAlchemy engine factory (PostgreSQL)
 │   └── etl/
@@ -234,9 +242,10 @@ depi-project/
 │       └── missing_values_report.csv
 │
 ├── 📂 cleaned_data/                # Parquet outputs (gitignored)
-├── 📂 tests/                       # Unit tests (60 tests)
+├── 📂 tests/                       # Unit tests (111 tests)
 │   ├── conftest.py
 │   ├── test_cleaning.py
+│   ├── test_cleaning_modules.py
 │   ├── test_connection.py
 │   ├── test_bronze_loader.py
 │   └── test_silver_loader.py
@@ -340,6 +349,7 @@ This script:
 - Reads each Parquet file in `cleaned_data/`
 - Compares against watermarks to find new records
 - Loads only new records into Silver tables
+- Refreshes the derived `customer_activity` snapshot in full
 - Updates watermarks atomically
 
 ### 4. Build Gold Layer
@@ -357,7 +367,7 @@ uv run pytest tests/ -v
 ```
 
 ```
-======================== 60 passed in 0.27s ========================
+======================== 111 passed in 0.61s ========================
 ```
 
 ---

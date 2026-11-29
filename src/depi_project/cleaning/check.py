@@ -1,6 +1,7 @@
 """Data cleaning and validation module."""
 
 import pandas as pd
+
 from depi_project.etl.bronze.loader import load_table
 
 # =========================
@@ -56,13 +57,14 @@ def check_missing_values(data):
     if not check_dataframe(data):
         raise TypeError("Please enter a DataFrame")
 
+    missing = data.isnull().sum()
+
     print("Missing Values Per Column:")
-    print(data.isnull().sum())
+    print(missing)
 
     print("-" * 60)
 
-    total_missing = data.isnull().sum().sum()
-    print(f"Total Missing Values: {total_missing}")
+    print(f"Total Missing Values: {int(missing.sum())}")
 
     print("-" * 60)
 
@@ -70,7 +72,7 @@ def check_missing_values(data):
         print("Cannot calculate missing percentage: DataFrame is empty")
         return
 
-    missing_percentage = (data.isnull().sum() / len(data)) * 100
+    missing_percentage = (missing / len(data)) * 100
 
     print("Missing Values Percentage:")
     print(missing_percentage)

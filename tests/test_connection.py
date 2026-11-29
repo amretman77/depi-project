@@ -107,3 +107,50 @@ class TestGetEngine:
 
         call_kwargs = mock_create_engine.call_args[1]
         assert call_kwargs.get("pool_pre_ping") is True
+
+    @patch.dict(
+        os.environ,
+        {
+            "DB_USER": "user",
+            "DB_PASSWORD": "pass",
+        },
+        clear=True,
+    )
+    def test_missing_db_name_raises_clear_error(self):
+        # A missing database name must not silently connect to the user's
+        # default PostgreSQL database.
+        with pytest.raises(ValueError, match="Missing required environment variable: DB_NAME"):
+            get_engine()
+
+    @patch.dict(
+        os.environ,
+        {
+            "DB_PASSWORD": "pass",
+            "DB_NAME": "mydb",
+        },
+        clear=True,
+    )
+    def test_missing_db_user_raises_clear_error(self):
+        with pytest.raises(ValueError, match="Missing required environment variable: DB_USER"):
+            get_engine()
+
+    @patch.dict(
+        os.environ,
+        {
+            "DB_USER": "user",
+            "DB_PASSWORD": "",
+            "DB_HOST": "localhost",
+            "DB_PORT": "5432",
+            "DB_NAME": "mydb",
+        },
+        clear=True,
+    )
+    @patch("depi_project.dbconnection.connection.create_engine")
+    def test_empty_password_is_allowed(self, mock_create_engine):
+        # Passwordless/trust setups are valid; only the user and database are
+        # required to avoid connecting somewhere unintended.
+        mock_create_engine.return_value = MagicMock()
+
+        get_engine()
+
+        mock_create_engine.assert_called_once()

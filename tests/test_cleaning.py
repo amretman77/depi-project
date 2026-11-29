@@ -6,16 +6,15 @@ import pytest
 from depi_project.cleaning.check import (
     categorical_data,
     categorical_validity_checks,
+    check_data_type,
     check_dataframe,
     check_duplicates,
     check_missing_values,
-    check_data_type,
     get_information,
-    numerical_data,
     numeric_validity_checks,
+    numerical_data,
     validate_dataframe,
 )
-
 
 # =============================================================================
 # check_dataframe
@@ -77,6 +76,16 @@ class TestNumericalData:
         assert result.empty
         assert len(result.columns) == 0
 
+    def test_includes_nullable_integer_extension_dtype(self):
+        df = pd.DataFrame(
+            {
+                "nullable_int": pd.array([1, None, 3], dtype="Int64"),
+                "text": ["a", "b", "c"],
+            }
+        )
+        result = numerical_data(df)
+        assert list(result.columns) == ["nullable_int"]
+
 
 # =============================================================================
 # categorical_data
@@ -109,6 +118,16 @@ class TestCategoricalData:
         df = pd.DataFrame({"a": [1, 2], "b": [3.0, 4.0]})
         result = categorical_data(df)
         assert result.empty
+
+    def test_includes_string_dtype_and_excludes_datetimes(self):
+        df = pd.DataFrame(
+            {
+                "text": pd.array(["a", "b"], dtype="string"),
+                "when": pd.to_datetime(["2022-01-01", "2022-01-02"]),
+            }
+        )
+        result = categorical_data(df)
+        assert list(result.columns) == ["text"]
 
 
 # =============================================================================
@@ -220,6 +239,18 @@ class TestNumericValidityChecks:
         captured = capsys.readouterr()
         assert "category is not a numeric column" in captured.out
 
+    def test_zero_is_treated_as_invalid_for_positive_columns(self, capsys):
+        df = pd.DataFrame({"price": [0.0, 1.0]})
+        numeric_validity_checks(df, positive_columns=["price"])
+        captured = capsys.readouterr()
+        assert "price needs cleaning" in captured.out
+
+    def test_missing_values_do_not_trigger_false_positive(self, capsys):
+        df = pd.DataFrame({"price": [1.0, None, 2.0]})
+        numeric_validity_checks(df, positive_columns=["price"])
+        captured = capsys.readouterr()
+        assert "price is suitable" in captured.out
+
     def test_raises_on_non_dataframe(self):
         with pytest.raises(TypeError, match="Please enter a DataFrame"):
             numeric_validity_checks("not a dataframe")
@@ -242,6 +273,18 @@ class TestCategoricalValidityChecks:
         categorical_validity_checks(df)
         captured = capsys.readouterr()
         assert "status needs cleaning" in captured.out
+
+    def test_nulls_are_not_treated_as_empty_strings(self, capsys):
+        df = pd.DataFrame({"status": ["active", None, "inactive"]})
+        categorical_validity_checks(df)
+        captured = capsys.readouterr()
+        assert "status is suitable" in captured.out
+
+    def test_boolean_columns_are_checked(self, capsys):
+        df = pd.DataFrame({"flag": [True, False, None]})
+        categorical_validity_checks(df)
+        captured = capsys.readouterr()
+        assert "flag is suitable" in captured.out
 
     def test_raises_on_non_dataframe(self):
         with pytest.raises(TypeError, match="Please enter a DataFrame"):

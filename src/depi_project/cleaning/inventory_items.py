@@ -12,10 +12,14 @@ as the notebook.
 
 from pathlib import Path
 
+from depi_project.cleaning.check import (
+    categorical_validity_checks,
+    check_data_type,
+    check_duplicates,
+    check_missing_values,
+    get_information,
+)
 from depi_project.etl.bronze.loader import load_table
-from depi_project.cleaning.check import *  # noqa: F401,F403
-import pandas as pd  # noqa: F401
-import numpy as np  # noqa: F401
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CLEANED_DATA_DIR = PROJECT_ROOT / "cleaned_data"

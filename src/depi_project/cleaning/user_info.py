@@ -1,12 +1,9 @@
-"""Derive the ``customer_activity`` table from cleaned orders and users.
+"""Derive the ``customer_activity`` table from cleaned orders.
 
-Refactored from ``notebooks/user_info.ipynb`` as a behavior-preserving Python
-module. It reads ``cleaned_data/orders.parquet`` and ``cleaned_data/users.parquet``
-and writes ``cleaned_data/customer_activity.parquet``.
-
-NOTE: The notebook also builds a merged ``df_users`` DataFrame but never exports
-it; only ``df_order_dates`` is written to Parquet. This module preserves that
-behavior exactly. See the refactoring report for details.
+Refactored from ``notebooks/user_info.ipynb``. The notebook also built a merged
+users DataFrame but never exported it, so it is intentionally not built here.
+The module reads ``cleaned_data/orders.parquet`` and writes
+``cleaned_data/customer_activity.parquet``.
 """
 
 from pathlib import Path
@@ -19,9 +16,8 @@ CLEANED_DATA_DIR = PROJECT_ROOT / "cleaned_data"
 
 def run():
     """Execute the customer_activity derivation (mirrors the notebook)."""
-    # Cell 2: read the cleaned inputs.
+    # Cell 2: read the cleaned input.
     df_orders = pd.read_parquet(CLEANED_DATA_DIR / "orders.parquet")
-    df_users = pd.read_parquet(CLEANED_DATA_DIR / "users.parquet")
 
     # Cell 3: calculate first and last order date for each user.
     df_order_dates = (
@@ -40,14 +36,6 @@ def run():
     df_order_dates["days_since_last_order"] = (
         overall_last_order - df_order_dates["last_order_date"]
     ).dt.days
-
-    # Merge with users table.
-    df_users = df_users.merge(
-        df_order_dates, left_on="id", right_on="user_id", how="left"
-    )
-
-    # Drop duplicate user_id column.
-    df_users.drop(columns=["user_id"], inplace=True)
 
     # Cell 4: exploratory display (bare DataFrame expression in the notebook).
     print(df_order_dates)

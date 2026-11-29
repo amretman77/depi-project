@@ -3,19 +3,18 @@
 Refactored from ``notebooks/orders.ipynb`` as a behavior-preserving Python module.
 Processing steps, validation calls, and the Parquet export are kept in the same
 order as the notebook.
-
-NOTE: The notebook contains ``import numpy as pd`` after ``import pandas as pd``.
-This module preserves that line verbatim (the ``pd`` name ends up bound to numpy)
-because the notebook does not use ``pd`` afterwards. See the refactoring report
-for details on this pre-existing inconsistency.
 """
 
 from pathlib import Path
 
+from depi_project.cleaning.check import (
+    categorical_validity_checks,
+    check_data_type,
+    check_duplicates,
+    check_missing_values,
+    get_information,
+)
 from depi_project.etl.bronze.loader import load_table
-from depi_project.cleaning.check import *  # noqa: F401,F403
-import pandas as pd  # noqa: F401
-import numpy as pd  # noqa: F401,F811  (preserved from the notebook)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CLEANED_DATA_DIR = PROJECT_ROOT / "cleaned_data"
@@ -54,24 +53,22 @@ def run():
     date_cols = ["created_at", "shipped_at", "delivered_at", "returned_at"]
 
     # Cell 11: compute invalid date-order masks (validation only; no rows removed).
-    df = df_orders
-
     invalid_created_shipped = (
-        df["created_at"].notna()
-        & df["shipped_at"].notna()
-        & (df["created_at"] > df["shipped_at"])
+        df_orders["created_at"].notna()
+        & df_orders["shipped_at"].notna()
+        & (df_orders["created_at"] > df_orders["shipped_at"])
     )
 
     invalid_shipped_delivered = (
-        df["shipped_at"].notna()
-        & df["delivered_at"].notna()
-        & (df["shipped_at"] > df["delivered_at"])
+        df_orders["shipped_at"].notna()
+        & df_orders["delivered_at"].notna()
+        & (df_orders["shipped_at"] > df_orders["delivered_at"])
     )
 
     invalid_delivered_returned = (
-        df["delivered_at"].notna()
-        & df["returned_at"].notna()
-        & (df["delivered_at"] > df["returned_at"])
+        df_orders["delivered_at"].notna()
+        & df_orders["returned_at"].notna()
+        & (df_orders["delivered_at"] > df_orders["returned_at"])
     )
 
     # Cell 12: display invalid rows (validation only).

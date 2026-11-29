@@ -7,7 +7,13 @@ the same order as the notebook.
 
 from pathlib import Path
 
-from depi_project.cleaning.check import *  # noqa: F401,F403
+from depi_project.cleaning.check import (
+    categorical_validity_checks,
+    check_data_type,
+    check_duplicates,
+    check_missing_values,
+    get_information,
+)
 from depi_project.etl.bronze.loader import load_table
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -48,24 +54,22 @@ def run():
     date_cols = ["created_at", "shipped_at", "delivered_at", "returned_at"]
 
     # Cell 11: compute invalid date-order masks (validation only; no rows removed).
-    df = df_order_items
-
     invalid_created_shipped = (
-        df["created_at"].notna()
-        & df["shipped_at"].notna()
-        & (df["created_at"] > df["shipped_at"])
+        df_order_items["created_at"].notna()
+        & df_order_items["shipped_at"].notna()
+        & (df_order_items["created_at"] > df_order_items["shipped_at"])
     )
 
     invalid_shipped_delivered = (
-        df["shipped_at"].notna()
-        & df["delivered_at"].notna()
-        & (df["shipped_at"] > df["delivered_at"])
+        df_order_items["shipped_at"].notna()
+        & df_order_items["delivered_at"].notna()
+        & (df_order_items["shipped_at"] > df_order_items["delivered_at"])
     )
 
     invalid_delivered_returned = (
-        df["delivered_at"].notna()
-        & df["returned_at"].notna()
-        & (df["delivered_at"] > df["returned_at"])
+        df_order_items["delivered_at"].notna()
+        & df_order_items["returned_at"].notna()
+        & (df_order_items["delivered_at"] > df_order_items["returned_at"])
     )
 
     # Cell 12: display invalid rows (validation only).
@@ -82,9 +86,8 @@ def run():
     print("Total invalid rows:", invalid_rows.sum())
 
     # Cell 14: drop the date columns.
-    df_order_items.drop(
-        columns=["created_at", "shipped_at", "delivered_at", "returned_at"],
-        inplace=True,
+    df_order_items = df_order_items.drop(
+        columns=["created_at", "shipped_at", "delivered_at", "returned_at"]
     )
 
     # Cell 15: exploratory display.

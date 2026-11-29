@@ -43,13 +43,40 @@ SCHEMA = "silver"
 
 WATERMARK_TABLE = "etl_watermarks"
 
-PRIMARY_KEY = "id"
+DEFAULT_PRIMARY_KEY = "id"
+
+# Silver tables whose natural primary key is not called "id".  The DDL in
+# sql/silver/create/schema.sql is the source of truth for these names.
+TABLE_PRIMARY_KEYS = {
+    "orders": "order_id",
+    "customer_activity": "user_id",
+}
+
+# Kept for backwards compatibility with code that imported PRIMARY_KEY.
+PRIMARY_KEY = DEFAULT_PRIMARY_KEY
 
 EXCLUDED_FILES = {"temp.parquet"}
 
+# Derived snapshot tables that cannot use a monotonically increasing watermark.
+# They are refreshed in full on every run instead of being skipped.
 NO_WATERMARK_FILES = {"customer_activity.parquet"}
 
 CHUNK_SIZE = 10_000
+MAX_POSTGRES_PARAMETERS = 65_535
+
+
+def get_sql_chunk_size(column_count):
+    """Bound multi-row inserts by PostgreSQL's per-statement parameter limit."""
+
+    if column_count < 1:
+        return CHUNK_SIZE
+    return max(1, min(CHUNK_SIZE, MAX_POSTGRES_PARAMETERS // column_count))
+
+
+def get_primary_key(table_name):
+    """Return the primary-key column used by a Silver table."""
+
+    return TABLE_PRIMARY_KEYS.get(table_name, DEFAULT_PRIMARY_KEY)
 
 
 # =====================================================
@@ -78,6 +105,8 @@ def create_watermark_table(engine):
 
 def get_last_loaded_id(conn, table_name):
 
+    primary_key = get_primary_key(table_name)
+
     result = conn.execute(
         text(f"""
             SELECT last_id
@@ -88,20 +117,23 @@ def get_last_loaded_id(conn, table_name):
     ).scalar_one_or_none()
 
     if result is not None:
-        return result
+        return int(result)
 
-    # First run: check existing Silver table
+    # First run: check existing Silver table.  The key is stored as TEXT in
+    # Silver, so cast it to BIGINT; a plain MAX() would sort lexicographically
+    # ("99" > "100") and the watermark is numeric.
     table_exists = inspect(conn).has_table(table_name, schema=SCHEMA)
 
     if table_exists:
         result = conn.execute(
             text(f"""
-                SELECT MAX({PRIMARY_KEY})
-                FROM {SCHEMA}.{table_name}
+                SELECT MAX(CAST("{primary_key}" AS BIGINT))
+                FROM {SCHEMA}."{table_name}"
             """)
         ).scalar()
 
-        return result
+        if result is not None:
+            return int(result)
 
     return None
 
@@ -127,7 +159,7 @@ def update_watermark(conn, table_name, last_id):
                 last_id = EXCLUDED.last_id,
                 updated_at = CURRENT_TIMESTAMP
         """),
-        {"table_name": table_name, "last_id": last_id},
+        {"table_name": table_name, "last_id": int(last_id)},
     )
 
 
@@ -139,23 +171,30 @@ def update_watermark(conn, table_name, last_id):
 def load_incremental_file(engine, file):
 
     table_name = file.stem
+    primary_key = get_primary_key(table_name)
 
     print(f"\nProcessing: {SCHEMA}.{table_name}")
 
     # Read Parquet
     df = pd.read_parquet(file)
 
-    if PRIMARY_KEY not in df.columns:
-        raise ValueError(f"Missing primary key '{PRIMARY_KEY}' in {file.name}")
+    if primary_key not in df.columns:
+        raise ValueError(
+            f"Missing primary key '{primary_key}' in {file.name}"
+        )
 
-    # Validate ID
-    df[PRIMARY_KEY] = pd.to_numeric(df[PRIMARY_KEY], errors="raise")
+    # Watermarks are BIGINT, so the key must be numeric.  Keep the original
+    # TEXT values for the database and use a temporary numeric column only for
+    # comparison and ordering; this preserves IDs exactly as exported.
+    numeric_keys = pd.to_numeric(df[primary_key], errors="raise")
 
-    if df[PRIMARY_KEY].isna().any():
+    if numeric_keys.isna().any():
         raise ValueError(f"Null IDs found in {file.name}")
 
+    df = df.assign(_etl_key=numeric_keys)
+
     # Remove duplicate IDs inside the incoming batch
-    df = df.drop_duplicates(subset=[PRIMARY_KEY], keep="last")
+    df = df.drop_duplicates(subset=[primary_key], keep="last")
 
     print(f"Total rows in Parquet: {len(df):,}")
 
@@ -174,18 +213,21 @@ def load_incremental_file(engine, file):
             new_df = df
 
         else:
-            new_df = df[df[PRIMARY_KEY] > last_id]
+            new_df = df[df["_etl_key"] > last_id]
 
         if new_df.empty:
             print("No new records. Skipping load.")
             return
 
-        new_df = new_df.sort_values(PRIMARY_KEY)
+        new_df = new_df.sort_values("_etl_key")
 
-        new_last_id = new_df[PRIMARY_KEY].max()
+        new_last_id = int(new_df["_etl_key"].max())
 
         print(f"New rows: {len(new_df):,}")
         print(f"New watermark: {new_last_id}")
+
+        # Never leak the temporary ordering column into Silver.
+        new_df = new_df.drop(columns="_etl_key")
 
         # Load new records
         new_df.to_sql(
@@ -194,14 +236,68 @@ def load_incremental_file(engine, file):
             schema=SCHEMA,
             if_exists="append",
             index=False,
-            chunksize=CHUNK_SIZE,
+            chunksize=get_sql_chunk_size(len(new_df.columns)),
             method="multi",
         )
 
         # Update watermark in same transaction
-        update_watermark(conn, table_name, int(new_last_id))
+        update_watermark(conn, table_name, new_last_id)
 
     print(f"Successfully loaded {SCHEMA}.{table_name} | New rows: {len(new_df):,}")
+
+
+# =====================================================
+# Full Refresh (derived snapshot tables)
+# =====================================================
+
+
+def load_full_refresh_file(engine, file):
+    """Replace a derived Silver table that has no usable watermark key.
+
+    ``customer_activity`` is a snapshot derived from orders/users, so an
+    incremental "id greater than the last one" rule does not apply.  Refreshing
+    it in a single transaction keeps Silver consistent with the Parquet export.
+    """
+
+    table_name = file.stem
+    primary_key = get_primary_key(table_name)
+
+    print(f"\nProcessing (full refresh): {SCHEMA}.{table_name}")
+
+    df = pd.read_parquet(file)
+
+    if primary_key not in df.columns:
+        raise ValueError(
+            f"Missing primary key '{primary_key}' in {file.name}"
+        )
+
+    if df[primary_key].isna().any():
+        raise ValueError(f"Null IDs found in {file.name}")
+
+    df = df.drop_duplicates(subset=[primary_key], keep="last")
+
+    print(f"Total rows in Parquet: {len(df):,}")
+
+    with engine.begin() as conn:
+        if inspect(conn).has_table(table_name, schema=SCHEMA):
+            conn.execute(text(f'DELETE FROM {SCHEMA}."{table_name}"'))
+
+        if not df.empty:
+            df.to_sql(
+                name=table_name,
+                con=conn,
+                schema=SCHEMA,
+                if_exists="append",
+                index=False,
+                chunksize=get_sql_chunk_size(len(df.columns)),
+                method="multi",
+            )
+
+    if df.empty:
+        print("No data found; existing table cleared.")
+        return
+
+    print(f"Successfully refreshed {SCHEMA}.{table_name} | Rows: {len(df):,}")
 
 
 # =====================================================
@@ -233,12 +329,15 @@ def load_parquet_to_silver():
     create_watermark_table(engine)
 
     for file in parquet_files:
-        if file.name in EXCLUDED_FILES or file.name in NO_WATERMARK_FILES:
+        if file.name in EXCLUDED_FILES:
             print(f"Skipping: {file.name}")
             continue
 
         try:
-            load_incremental_file(engine, file)
+            if file.name in NO_WATERMARK_FILES:
+                load_full_refresh_file(engine, file)
+            else:
+                load_incremental_file(engine, file)
 
         except Exception as e:
             print(f"Failed to load {file.name}")

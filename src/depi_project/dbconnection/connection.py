@@ -17,23 +17,37 @@ Dependencies:
 """
 
 import os
+from functools import lru_cache
+
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
-from functools import lru_cache
 
 load_dotenv()
+
+
+def _required_env(name: str) -> str:
+    """Return a required environment variable or fail with a clear error.
+
+    Without this guard, a missing ``DB_NAME`` silently makes PostgreSQL connect
+    to the default database of the given user, which can target the wrong data.
+    """
+
+    value = os.getenv(name)
+    if not value:
+        raise ValueError(f"Missing required environment variable: {name}")
+    return value
 
 
 @lru_cache(maxsize=1)
 def get_engine():
     url = URL.create(
         drivername="postgresql+psycopg2",
-        username=os.getenv("DB_USER"),
+        username=_required_env("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
         host=os.getenv("DB_HOST", "localhost"),
-        port=int(os.getenv("DB_PORT", 5432)),
-        database=os.getenv("DB_NAME"),
+        port=int(os.getenv("DB_PORT") or "5432"),
+        database=_required_env("DB_NAME"),
     )
     return create_engine(url, pool_pre_ping=True)
 
