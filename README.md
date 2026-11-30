@@ -202,12 +202,15 @@ depi-project/
 │   │   └── check.py               # Data validation & cleaning functions
 │   ├── dbconnection/
 │   │   └── connection.py           # SQLAlchemy engine factory (PostgreSQL)
-│   └── etl/
-│       ├── bronze/
-│       │   └── loader.py           # Load tables from Bronze schema
-│       ├── silver/
-│       │   └── load_script.py      # Incremental parquet → Silver loader
-│       └── gold/                   # (Gold transforms handled via SQL)
+│   ├── etl/
+│   │   ├── bronze/
+│   │   │   └── loader.py           # Load tables from Bronze schema
+│   │   ├── silver/
+│   │   │   └── load_script.py      # Incremental parquet → Silver loader
+│   │   └── gold/                   # (Gold transforms handled via SQL)
+│   └── ml/
+│       ├── features.py             # Improved churn feature engineering (DuckDB)
+│       └── train.py                # Model tuning, evaluation, artifact export
 │
 ├── 📂 notebooks/                   # Data cleaning notebooks (1 per table)
 │   ├── distribution_centers.ipynb
@@ -233,6 +236,14 @@ depi-project/
 │       ├── foreign_key_report.csv
 │       └── missing_values_report.csv
 │
+├── 📂 gui/
+│   ├── app.py                      # Streamlit GUI
+│   └── data_loader.py              # GUI data + model loading helpers
+│
+├── 📂 scripts/
+│   └── train_churn_model.py        # CLI for the improved ML pipeline
+│
+├── 📂 models/                      # Trained model artifacts (gitignored)
 ├── 📂 cleaned_data/                # Parquet outputs (gitignored)
 ├── 📂 tests/                       # Unit tests (60 tests)
 │   ├── conftest.py
@@ -360,6 +371,17 @@ uv run pytest tests/ -v
 ======================== 60 passed in 0.27s ========================
 ```
 
+### 6. Launch the GUI Explorer
+
+A simple Streamlit app browses the cleaned data, data-quality reports, ML
+report images, and includes a live churn-prediction demo. It reads only local
+files (`cleaned_data/`, `validation/reports/`, `reports/`), so no database is
+needed.
+
+```bash
+uv run streamlit run gui/app.py
+```
+
 ---
 
 ## 🔍 Analytical Use Cases
@@ -413,6 +435,45 @@ JOIN   gold.dim_event_profile dep ON dep.event_profile_key = fe.event_profile_ke
 GROUP  BY dep.traffic_source
 ORDER  BY purchases DESC;
 ```
+
+---
+
+## 🤖 Improved Churn Model
+
+The original notebook model relied on static customer aggregates and reached
+only ~0.59 ROC-AUC. An upgraded pipeline (`src/depi_project/ml/`) adds
+behavioural signal and proper model selection:
+
+- **New features** from `events` (cart/purchase funnel, sessions, event recency),
+  returns/cancellations, shipping times, order trends (last/previous 180 days),
+  account age, product mix and derived ratios.
+- **Tuned HistGradientBoosting / XGBoost** via `RandomizedSearchCV`, compared
+  against logistic regression and random forest.
+- **Out-of-fold threshold tuning** per model (macro-F1), plus
+  **retention-oriented metrics** (PR-AUC, recall@top-10%, lift).
+- **Leakage-safe**: every feature uses only data before `2021-06-08`.
+
+Train and save the model plus reports:
+
+```bash
+uv run python scripts/train_churn_model.py
+```
+
+| Model | Test ROC-AUC | Test PR-AUC | Balanced Acc | Macro-F1 |
+|-------|-------------:|------------:|-------------:|---------:|
+| Logistic Regression | 0.606 | 0.441 | 0.582 | 0.579 |
+| Random Forest | 0.612 | 0.447 | 0.582 | 0.583 |
+| **HistGradientBoosting** | **0.622** | **0.465** | **0.591** | **0.593** |
+| XGBoost | 0.619 | 0.461 | 0.586 | 0.588 |
+
+Compared with the original notebook (~0.59 ROC-AUC / ~0.42 PR-AUC) this is a
+meaningful lift, but the signal ceiling of this synthetic dataset is still low,
+so treat the scores as a ranking aid rather than a production decision tool.
+
+Artifacts:
+
+- `models/churn_model.joblib` (loaded by the GUI demo)
+- `reports/improved_*.png` and `reports/improved_metrics.json`
 
 ---
 

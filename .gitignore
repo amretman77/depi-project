@@ -47,3 +47,4 @@ htmlcov/
 *.bak
 #data
 cleaned_data/
+models/
