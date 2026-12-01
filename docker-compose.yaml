@@ -45,15 +45,28 @@
 # Feel free to modify this file to suit your needs.
 ---
 x-airflow-common:
-  # In order to add custom dependencies or upgrade provider packages you can use your extended image.
-  # Comment the image line, place your Dockerfile in the directory where you placed the docker-compose.yaml
-  # and uncomment the "build" line below, Then run `docker-compose build` to build the images.
+  # Custom image extends apache/airflow:2.10.2 with the ETL runtime packages
+  # from requirements-airflow.txt (installed with the official constraints file).
+  # Rebuild it after changing requirements-airflow.txt: docker compose build
   &airflow-common
-  image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:2.10.2}
-  # build: .
+  image: ${AIRFLOW_IMAGE_NAME:-depi-airflow:2.10.2}
+  build:
+    context: .
+    dockerfile: Dockerfile
   environment: &airflow-common-env
+    # Airflow metadata database (the Compose "postgres" service).
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    # Make the project package importable inside the containers.
+    PYTHONPATH: /opt/airflow/src
+    # Project database: PostgreSQL running on the Debian host, NOT the
+    # Airflow metadata database above. DB_PORT/DB_NAME/DB_USER/DB_PASSWORD
+    # are reused from .env; the host is overridden for container networking.
+    DB_HOST: ${PROJECT_DB_HOST:-host.docker.internal}
+    DB_PORT: ${DB_PORT:-5432}
+    DB_NAME: ${DB_NAME}
+    DB_USER: ${DB_USER}
+    DB_PASSWORD: ${DB_PASSWORD}
     AIRFLOW__CORE__FERNET_KEY: ''
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
@@ -81,6 +94,10 @@ x-airflow-common:
     - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
     - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
     - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
+    - ${AIRFLOW_PROJ_DIR:-.}/src:/opt/airflow/src:ro
+  # Lets Linux containers resolve host.docker.internal to the host gateway.
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on: &airflow-common-depends-on
     postgres:

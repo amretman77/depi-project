@@ -1,15 +1,8 @@
-from depi_project.etl.bronze.loader import load_table
-from depi_project.etl.silver.loader import load_to_silver
-
-TABLE = "users"
-SCHEMA = "bronze"
-
-
-def read_raw_users():
-    return load_table(SCHEMA, TABLE)
+"""Transformations for the users table."""
 
 
 def clean_users(df):
+    """Clean user data and return the transformed DataFrame."""
     df["id"] = df["id"].astype("string")
 
     df["full_name"] = df["first_name"] + " " + df["last_name"]
@@ -30,13 +23,3 @@ def clean_users(df):
     df_users.insert(1, "full_name", col)
 
     return df_users
-
-
-def run():
-    df = read_raw_users()
-    cleaned = clean_users(df)
-    load_to_silver(TABLE, cleaned)
-
-
-if __name__ == "__main__":
-    run()

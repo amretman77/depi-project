@@ -6,22 +6,22 @@ readme = "README.md"
 authors = [
     { name = "Amr Etman", email = "amretman12132@gmail.com" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12,<3.13"
 dependencies = [
-    "apache-airflow>=3.4.0",
-    "apache-airflow-providers-standard>=1.22.0",
+    "apache-airflow==2.10.2",
     "duckdb>=2.0.1",
     "joblib>=1.6.0",
     "matplotlib>=3.11.2",
     "nbformat>=5.11.1",
-    "pandas>=3.1.1",
-    "psycopg2-binary>=2.9.13",
-    "pyarrow>=26.0.1",
-    "python-dotenv>=1.2.4",
+    "numpy>=1.26.4,<2.0",
+    "pandas>=2.1.4,<2.2",
+    "psycopg2-binary>=2.9.9",
+    "pyarrow>=17.0.0,<18.0",
+    "python-dotenv>=1.0.1",
     "scikit-learn>=1.9.1",
-    "scipy>=1.18.1",
+    "scipy>=1.13,<1.15",
     "seaborn>=0.13.2",
-    "sqlalchemy>=2.1.9",
+    "sqlalchemy>=1.4,<2.0",
     "xgboost>=3.4.1",
 ]
 

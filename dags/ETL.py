@@ -1,45 +1,25 @@
+"""Airflow DAG for the DEPI Bronze -> Silver full-refresh ETL."""
+
 from datetime import datetime
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 
-
-def extract():
-    print("Extracting data...")
-    return {"name": "Amr", "age": 25}
-
-
-def transform():
-    print("Transforming data...")
-    print("Cleaning data...")
-
-
-def load():
-    print("Loading data into database...")
-    print("ETL Pipeline completed!")
-
+from depi_project.etl.pipeline import run_pipeline
 
 with DAG(
-    dag_id="simple_etl_simulation",
+    dag_id="depi_bronze_to_silver_etl",
+    description=(
+        "Full refresh ETL: read Bronze tables, clean them with Pandas, "
+        "and replace the Silver tables."
+    ),
     start_date=datetime(2026, 12, 1),
     schedule=None,
     catchup=False,
-    tags=["practice", "etl"],
+    tags=["depi", "etl", "silver"],
 ) as dag:
 
-    extract_task = PythonOperator(
-        task_id="extract",
-        python_callable=extract,
+    run_etl = PythonOperator(
+        task_id="run_etl",
+        python_callable=run_pipeline,
     )
-
-    transform_task = PythonOperator(
-        task_id="transform",
-        python_callable=transform,
-    )
-
-    load_task = PythonOperator(
-        task_id="load",
-        python_callable=load,
-    )
-
-    extract_task >> transform_task >> load_task

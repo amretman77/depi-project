@@ -1,0 +1,7 @@
+# Runtime dependencies for depi_project.etl inside the Airflow image.
+# The official Airflow 2.10.2 constraints file pins compatible versions
+# (Python 3.12: pandas 2.1.4, SQLAlchemy 1.4.54, python-dotenv 1.0.1).
+pandas<3
+SQLAlchemy<2.0
+psycopg2-binary
+python-dotenv

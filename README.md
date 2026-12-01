@@ -4,7 +4,6 @@
   <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL"/>
   <img src="https://img.shields.io/badge/SQLAlchemy-D71F00?style=for-the-badge&logo=sqlalchemy&logoColor=white" alt="SQLAlchemy"/>
   <img src="https://img.shields.io/badge/Pandas-150458?style=for-the-badge&logo=pandas&logoColor=white" alt="Pandas"/>
-  <img src="https://img.shields.io/badge/Apache_Parquet-50ABF1?style=for-the-badge&logo=apacheparquet&logoColor=white" alt="Parquet"/>
 </p>
 
 <h1 align="center">🏗️ DEPI E-Commerce Data Warehouse</h1>
@@ -34,12 +33,12 @@ This project builds a **data warehouse** for a fictional e-commerce platform as 
 
 ### Objectives
 
-- Ingest raw data from a source PostgreSQL database (Bronze layer)
-- Clean and standardize data with documented transformations (Notebooks → Parquet)
-- Load cleaned data incrementally into a Silver schema with watermark tracking
+- Extract raw data from the source PostgreSQL database (Bronze layer)
+- Clean and standardize DataFrames in dedicated transformation modules
+- Load cleaned data into a Silver schema with a simple Full Refresh strategy
 - Transform Silver tables into a dimensional model (Gold layer) with 3 fact tables and 6 dimension tables
 - Validate data quality at every layer (schema, PK, FK, missing values)
-- Maintain a reproducible, testable, and well-structured codebase
+- Maintain a reproducible, testable, and well-structured codebase ready for Airflow orchestration
 
 ---
 
@@ -48,13 +47,13 @@ This project builds a **data warehouse** for a fictional e-commerce platform as 
 | Feature | Description |
 |---------|-------------|
 | **Medallion Architecture** | Bronze → Silver → Gold layered data processing |
-| **Incremental Loading** | Watermark-based loading ensures only new records are processed |
+| **Separated ETL Stages** | Extract, Transform, and Load live in dedicated modules |
+| **Full Refresh Loading** | Static Silver snapshots are replaced atomically on every run |
 | **Galaxy Schema** | 3 fact tables + 6 dimensions supporting sales, inventory, and event analytics |
 | **Data Quality Framework** | Automated validation for schemas, primary keys, foreign keys, and missing values |
-| **Parquet Intermediate Storage** | Cleaned data stored as compressed Parquet files between layers |
-| **Reusable Cleaning Library** | Python module with type-checking, duplicate detection, and validity checks |
-| **Transactional Loads** | Data and watermark updates happen atomically in a single transaction |
-| **Unit Tests** | 60 pytest tests covering cleaning functions, DB connection, and ETL loaders |
+| **Reusable Cleaning Library** | Pure DataFrame modules with type-checking, duplicate detection, and validity checks |
+| **Transactional Loads** | The whole Silver refresh runs in one database transaction |
+| **Unit Tests** | pytest tests covering cleaning functions, DB connection, and ETL stages |
 
 ---
 
@@ -66,14 +65,12 @@ flowchart LR
         B_DB["PostgreSQL\n(Bronze Schema)"]
     end
 
-    subgraph CLEAN ["🧹 Cleaning Layer"]
-        NB["Jupyter Notebooks\n(8 tables)"]
-        PQ["Parquet Files\n(cleaned_data/)"]
+    subgraph TRANSFORM ["🧹 Transform Layer"]
+        CLEAN["cleaning/*.py\nclean_&lt;table&gt;(df)"]
     end
 
     subgraph SILVER ["🥈 Silver Layer"]
         S_DB["PostgreSQL\n(Silver Schema)"]
-        WM["Watermark\nTracking"]
     end
 
     subgraph GOLD ["🥇 Gold Layer"]
@@ -82,10 +79,8 @@ flowchart LR
         VIEW["Views"]
     end
 
-    B_DB -->|"load_table()"| NB
-    NB -->|"to_parquet()"| PQ
-    PQ -->|"Incremental Load"| S_DB
-    S_DB --- WM
+    B_DB -->|"Extract: load_table()"| CLEAN
+    CLEAN -->|"Load: load_to_silver()\nFull Refresh"| S_DB
     S_DB -->|"SQL Transforms"| DIM
     S_DB -->|"SQL Transforms"| FACT
     FACT --- VIEW
@@ -97,13 +92,13 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    A["1️⃣ EXTRACT\nLoad tables from Bronze schema\n(bronze/loader.py)"] --> B["2️⃣ CLEAN & VALIDATE\nJupyter notebooks per table\n• Type casting\n• Drop unused columns\n• Handle missing values\n• Deduplication"]
-    B --> C["3️⃣ EXPORT\nSave as Parquet files\n(cleaned_data/*.parquet)"]
-    C --> D["4️⃣ VALIDATE\nSchema, PK, FK checks\n(validation notebook + reports)"]
-    D --> E["5️⃣ LOAD SILVER\nIncremental load with watermarks\n(silver/load_script.py)"]
-    E --> F["6️⃣ BUILD GOLD\nModular galaxy schema SQL\n(sql/gold/)"]
-    F --> G["7️⃣ VERIFY\nSanity checks on row counts"]
+    A["1️⃣ EXTRACT\nRead Bronze tables with Pandas\n(etl/bronze/loader.py)"] --> B["2️⃣ TRANSFORM\nClean DataFrames only\n(cleaning/*.py)"]
+    B --> C["3️⃣ LOAD SILVER\nFull Refresh: DELETE + append\n(etl/silver/loader.py)"]
+    C --> D["4️⃣ BUILD GOLD\nModular galaxy schema SQL\n(sql/gold/)"]
+    D --> E["5️⃣ VERIFY\nSanity checks on row counts"]
 ```
+
+The whole flow is available as a single simple entry point in `etl/pipeline.py`:
 
 ---
 
@@ -134,7 +129,7 @@ flowchart TD
 │  BRONZE (Source)          Raw data, ingested as-is               │
 │  ─────────────────────────────────────────────────────────────── │
 │  SILVER (Cleaned)         Cleaned, typed, deduplicated           │
-│                           Incremental loading with watermarks    │
+│                           Full Refresh on every pipeline run     │
 │  ─────────────────────────────────────────────────────────────── │
 │  GOLD (Modeled)           Galaxy schema: 3 facts + 6 dimensions │
 │                           Analytics-ready                        │
@@ -198,15 +193,23 @@ The `cleaning/check.py` module provides reusable validation functions:
 ```
 depi-project/
 ├── 📂 src/depi_project/           # Main Python package
-│   ├── cleaning/
-│   │   └── check.py               # Data validation & cleaning functions
+│   ├── cleaning/                  # TRANSFORM: pure DataFrame cleaning
+│   │   ├── check.py               # Data validation helpers
+│   │   ├── distribution_centers.py
+│   │   ├── events.py
+│   │   ├── inventory_items.py
+│   │   ├── order_items.py
+│   │   ├── orders.py
+│   │   ├── products.py
+│   │   └── users.py
 │   ├── dbconnection/
 │   │   └── connection.py           # SQLAlchemy engine factory (PostgreSQL)
 │   └── etl/
 │       ├── bronze/
-│       │   └── loader.py           # Load tables from Bronze schema
+│       │   └── loader.py           # EXTRACT: Bronze tables → DataFrames
 │       ├── silver/
-│       │   └── load_script.py      # Incremental parquet → Silver loader
+│       │   └── loader.py           # LOAD: DataFrames → Silver (Full Refresh)
+│       ├── pipeline.py             # Simple Extract → Transform → Load runner
 │       └── gold/                   # (Gold transforms handled via SQL)
 │
 ├── 📂 notebooks/                   # Data cleaning notebooks (1 per table)
@@ -238,13 +241,14 @@ depi-project/
 │       ├── foreign_key_report.csv
 │       └── missing_values_report.csv
 │
-├── 📂 cleaned_data/                # Parquet outputs (gitignored)
-├── 📂 tests/                       # Unit tests (60 tests)
+├── 📂 cleaned_data/                # Legacy Parquet outputs (not used by the ETL)
+├── 📂 tests/
 │   ├── conftest.py
 │   ├── test_cleaning.py
 │   ├── test_connection.py
 │   ├── test_bronze_loader.py
-│   └── test_silver_loader.py
+│   ├── test_silver_loader.py
+│   └── test_transformers.py
 │
 ├── .env.example                    # Environment variables template
 ├── pyproject.toml                  # Project config & dependencies
@@ -261,8 +265,7 @@ depi-project/
 | **Database** | PostgreSQL |
 | **ORM / DB Toolkit** | SQLAlchemy 2.x |
 | **DB Driver** | psycopg2 |
-| **Data Processing** | Pandas, PyArrow |
-| **File Format** | Apache Parquet |
+| **Data Processing** | Pandas |
 | **Analytics Engine** | DuckDB (available for ad-hoc queries) |
 | **Package Manager** | uv |
 | **Testing** | pytest |
@@ -309,19 +312,23 @@ DB_PASSWORD=your_password
 
 ## ▶️ Running the Pipeline
 
-### 1. Clean Data (Notebooks)
+### 1. Run the ETL Pipeline (Bronze → Silver)
 
-Run each cleaning notebook in `notebooks/` to extract from Bronze, clean, and export to Parquet:
+Run the full Extract → Transform → Load pipeline:
 
 ```bash
-# Open Jupyter and run notebooks in order
-jupyter notebook notebooks/
+uv run python -m depi_project.etl.pipeline
 ```
 
-Each notebook:
-- Loads a table from the Bronze schema using `load_table()`
-- Applies cleaning transformations (type casting, column drops, null handling)
-- Exports the result to `cleaned_data/<table>.parquet`
+The pipeline calls three clearly separated stages:
+- **Extract** — `etl/bronze/loader.py` reads each Bronze table into a DataFrame.
+- **Transform** — `cleaning/<table>.py` applies the existing cleaning logic.
+- **Load** — `etl/silver/loader.py` replaces each Silver table using a Full Refresh.
+
+No Parquet files or watermark tables are used. Because the dataset is static,
+all Silver tables are cleared (`DELETE`) and reloaded inside one transaction,
+preserving their existing structure, indexes, and constraints. If any table fails
+to load, the whole refresh is rolled back.
 
 ### 2. Validate Data
 
@@ -333,21 +340,7 @@ jupyter notebook validation/01_schema_validation.ipynb
 
 Reports are saved to `validation/reports/`.
 
-### 3. Load Silver Layer
-
-Run the incremental loader to push cleaned Parquet files into the Silver schema:
-
-```bash
-uv run python -m depi_project.etl.silver.load_script
-```
-
-This script:
-- Reads each Parquet file in `cleaned_data/`
-- Compares against watermarks to find new records
-- Loads only new records into Silver tables
-- Updates watermarks atomically
-
-### 4. Build Gold Layer
+### 3. Build Gold Layer
 
 The Gold layer is split into modular scripts under `sql/gold/` (DDL, one file per
 dimension load, one file per fact load, views, and validation). Run the DDL first,
@@ -439,8 +432,8 @@ ORDER  BY purchases DESC;
 
 ## 🗺️ Roadmap
 
-- [ ] **Airflow Orchestration** — Automate the full pipeline with a DAG (cleaning notebooks need conversion to callable scripts first)
-- [ ] **Convert Notebooks to Scripts** — Refactor cleaning notebooks into Python modules for automation
+- [ ] **Airflow Orchestration** — Wrap the existing Extract, Transform, and Load functions in a DAG
+- [ ] **Retire Legacy Notebooks** — Keep the Python transformation modules as the single source of truth
 - [ ] **Incremental Gold Layer** — Replace full rebuild with merge/upsert patterns
 - [ ] **Data Quality Gates** — Fail the pipeline automatically on validation errors
 - [ ] **CI/CD Integration** — Run tests automatically on push

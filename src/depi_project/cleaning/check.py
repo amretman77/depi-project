@@ -1,7 +1,6 @@
-"""Data cleaning and validation module."""
+"""DataFrame validation helpers (no database access)."""
 
 import pandas as pd
-from depi_project.etl.bronze.loader import load_table
 
 # =========================
 # DataFrame Validation
@@ -148,18 +147,3 @@ def validate_dataframe(data):
     check_duplicates(data)
     check_data_type(data)
     categorical_validity_checks(data)
-
-
-# =========================
-# Main
-# =========================
-
-
-def main():
-    df = load_table(input("Enter schema name: "), input("Enter table name: "))
-
-    validate_dataframe(df)
-
-
-if __name__ == "__main__":
-    main()

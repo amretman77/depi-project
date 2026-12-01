@@ -1,20 +1,65 @@
-"""Tests for depi_project.etl.silver.load_script module."""
+"""Tests for depi_project.etl.silver.loader module."""
 
-import tempfile
-from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+import re
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
-from depi_project.etl.silver.load_script import (
-    EXCLUDED_FILES,
-    NO_WATERMARK_FILES,
-    PRIMARY_KEY,
+from depi_project.etl.silver.loader import (
+    LOAD_ORDER,
+    PRIMARY_KEYS,
     SCHEMA,
-    load_incremental_file,
-    load_parquet_to_silver,
+    load_all,
+    load_to_silver,
 )
+
+
+def _mock_engine():
+    """Return an engine mock whose transaction yields a connection mock."""
+    mock_conn = MagicMock()
+    mock_engine = MagicMock()
+    transaction = mock_engine.begin.return_value
+    transaction.__enter__ = MagicMock(return_value=mock_conn)
+    transaction.__exit__ = MagicMock(return_value=False)
+    return mock_engine, mock_conn
+
+
+def _deleted_table(sql):
+    """Return the table name from a DELETE statement, if it is one."""
+    match = re.search(r'DELETE FROM "silver"\."([^"]+)"', sql)
+    return match.group(1) if match else None
+
+
+def _record_events(mock_conn, events):
+    """Record DELETE statements executed on the mock connection."""
+
+    def execute(statement):
+        table = _deleted_table(str(statement))
+        if table:
+            events.append(("delete", table))
+        return MagicMock()
+
+    mock_conn.execute.side_effect = execute
+
+
+def _record_inserts(events):
+    """Return a fake DataFrame.to_sql that records inserted table names."""
+
+    def fake_to_sql(self, name, con, **kwargs):
+        events.append(("insert", name))
+
+    return fake_to_sql
+
+
+def _make_clean_dfs(rows=1):
+    """Build one small DataFrame per Silver table."""
+    return {
+        table: pd.DataFrame(
+            {PRIMARY_KEYS[table]: [str(i) for i in range(rows)]}
+        )
+        for table in LOAD_ORDER
+    }
 
 
 # =============================================================================
@@ -26,191 +71,171 @@ class TestConfiguration:
     def test_schema_is_silver(self):
         assert SCHEMA == "silver"
 
-    def test_primary_key_is_id(self):
-        assert PRIMARY_KEY == "id"
+    def test_primary_keys(self):
+        assert PRIMARY_KEYS["orders"] == "order_id"
+        assert PRIMARY_KEYS["users"] == "id"
 
-    def test_temp_is_excluded(self):
-        assert "temp.parquet" in EXCLUDED_FILES
-
-    def test_customer_activity_no_watermark(self):
-        assert "customer_activity.parquet" in NO_WATERMARK_FILES
+    def test_load_order_starts_with_distribution_centers(self):
+        assert LOAD_ORDER[0] == "distribution_centers"
+        assert LOAD_ORDER[-1] == "events"
 
 
 # =============================================================================
-# load_incremental_file
+# load_to_silver
 # =============================================================================
 
 
-class TestLoadIncrementalFile:
-    def _make_parquet(self, tmp_path, name, df):
-        """Helper: write a DataFrame as a Parquet file and return the Path."""
-        file = tmp_path / name
-        df.to_parquet(file, index=False)
-        return file
+class TestLoadToSilver:
+    @patch("depi_project.etl.silver.loader.get_engine")
+    def test_deletes_existing_rows_before_inserting(self, mock_get_engine):
+        df = pd.DataFrame({"id": ["1", "2"], "name": ["A", "B"]})
+        mock_engine, mock_conn = _mock_engine()
+        mock_get_engine.return_value = mock_engine
+        events = []
+        _record_events(mock_conn, events)
 
-    def test_raises_on_missing_primary_key(self, tmp_path):
-        df = pd.DataFrame({"name": ["A", "B"], "value": [1, 2]})
-        file = self._make_parquet(tmp_path, "test_table.parquet", df)
+        with patch.object(
+            pd.DataFrame, "to_sql", autospec=True, side_effect=_record_inserts(events)
+        ) as mock_to_sql:
+            result = load_to_silver("users", df)
 
-        mock_engine = MagicMock()
+        assert result == 2
+        assert events == [("delete", "users"), ("insert", "users")]
 
-        with pytest.raises(ValueError, match="Missing primary key"):
-            load_incremental_file(mock_engine, file)
+        sql = " ".join(
+            str(call.args[0]) for call in mock_conn.execute.call_args_list
+        )
+        assert "CREATE SCHEMA IF NOT EXISTS silver" in sql
+        assert "MAX(" not in sql.upper()
 
-    def test_raises_on_null_ids(self, tmp_path):
-        df = pd.DataFrame({"id": [1, None, 3], "value": [10, 20, 30]})
-        file = self._make_parquet(tmp_path, "test_table.parquet", df)
+        kwargs = mock_to_sql.call_args.kwargs
+        assert kwargs["schema"] == "silver"
+        assert kwargs["if_exists"] == "append"
+        assert kwargs["index"] is False
 
-        mock_engine = MagicMock()
+    @patch("depi_project.etl.silver.loader.get_engine")
+    def test_deduplicates_by_primary_key_keeping_last(self, mock_get_engine):
+        df = pd.DataFrame({"id": ["1", "1", "2"], "value": [10, 20, 30]})
+        mock_engine, _ = _mock_engine()
+        mock_get_engine.return_value = mock_engine
 
-        with pytest.raises(ValueError, match="Null IDs found"):
-            load_incremental_file(mock_engine, file)
+        with patch.object(pd.DataFrame, "to_sql", autospec=True) as mock_to_sql:
+            load_to_silver("users", df)
 
-    def test_skips_load_when_no_new_records(self, tmp_path, capsys):
-        df = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
-        file = self._make_parquet(tmp_path, "test_table.parquet", df)
+        loaded_df = mock_to_sql.call_args.args[0]
+        assert len(loaded_df) == 2
+        assert loaded_df.loc[loaded_df["id"] == "1", "value"].iloc[0] == 20
 
-        mock_conn = MagicMock()
-        mock_engine = MagicMock()
-        mock_engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
-        mock_engine.begin.return_value.__exit__ = MagicMock(return_value=False)
+    @patch("depi_project.etl.silver.loader.get_engine")
+    def test_orders_use_order_id_for_deduplication(self, mock_get_engine):
+        df = pd.DataFrame(
+            {
+                "order_id": ["o1", "o1", "o2"],
+                "user_id": ["u1", "u2", "u3"],
+            }
+        )
+        mock_engine, _ = _mock_engine()
+        mock_get_engine.return_value = mock_engine
 
-        # Pretend last loaded id is 10 (greater than any id in the file)
-        with patch(
-            "depi_project.etl.silver.load_script.get_last_loaded_id",
-            return_value=10,
+        with patch.object(pd.DataFrame, "to_sql", autospec=True) as mock_to_sql:
+            load_to_silver("orders", df)
+
+        loaded_df = mock_to_sql.call_args.args[0]
+        assert len(loaded_df) == 2
+        assert loaded_df.loc[loaded_df["order_id"] == "o1", "user_id"].iloc[0] == "u2"
+
+    @patch("depi_project.etl.silver.loader.get_engine")
+    def test_empty_dataframe_still_clears_table(self, mock_get_engine):
+        df = pd.DataFrame({"id": pd.Series(dtype="string")})
+        mock_engine, mock_conn = _mock_engine()
+        mock_get_engine.return_value = mock_engine
+        events = []
+        _record_events(mock_conn, events)
+
+        with patch.object(
+            pd.DataFrame, "to_sql", autospec=True, side_effect=_record_inserts(events)
+        ) as mock_to_sql:
+            result = load_to_silver("users", df)
+
+        assert result == 0
+        assert events == [("delete", "users")]
+        mock_to_sql.assert_not_called()
+
+
+# =============================================================================
+# load_all
+# =============================================================================
+
+
+class TestLoadAll:
+    @patch("depi_project.etl.silver.loader.get_engine")
+    def test_deletes_in_reverse_order_and_inserts_in_load_order(self, mock_get_engine):
+        mock_engine, mock_conn = _mock_engine()
+        mock_get_engine.return_value = mock_engine
+        events = []
+        _record_events(mock_conn, events)
+
+        with patch.object(
+            pd.DataFrame, "to_sql", autospec=True, side_effect=_record_inserts(events)
         ):
-            load_incremental_file(mock_engine, file)
+            load_all(_make_clean_dfs())
 
-        captured = capsys.readouterr()
-        assert "No new records" in captured.out
+        deleted = [table for action, table in events if action == "delete"]
+        inserted = [table for action, table in events if action == "insert"]
 
-    def test_loads_all_records_on_first_run(self, tmp_path, capsys):
-        df = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
-        file = self._make_parquet(tmp_path, "test_table.parquet", df)
+        assert deleted == list(reversed(LOAD_ORDER))
+        assert inserted == LOAD_ORDER
+        assert max(i for i, (action, _) in enumerate(events) if action == "delete") < min(
+            i for i, (action, _) in enumerate(events) if action == "insert"
+        )
+        mock_engine.begin.assert_called_once()
 
-        mock_conn = MagicMock()
-        mock_engine = MagicMock()
-        mock_engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
-        mock_engine.begin.return_value.__exit__ = MagicMock(return_value=False)
+    @patch("depi_project.etl.silver.loader.get_engine")
+    def test_repeated_full_refresh_does_not_duplicate_rows(self, mock_get_engine):
+        mock_engine, mock_conn = _mock_engine()
+        mock_get_engine.return_value = mock_engine
+        rows_in_db = {table: 99 for table in LOAD_ORDER}
 
-        with patch(
-            "depi_project.etl.silver.load_script.get_last_loaded_id",
-            return_value=None,
-        ), patch(
-            "depi_project.etl.silver.load_script.update_watermark"
-        ) as mock_watermark:
-            load_incremental_file(mock_engine, file)
+        def execute(statement):
+            table = _deleted_table(str(statement))
+            if table:
+                rows_in_db[table] = 0
+            return MagicMock()
 
-        captured = capsys.readouterr()
-        assert "New rows: 3" in captured.out
-        mock_watermark.assert_called_once_with(mock_conn, "test_table", 3)
+        def fake_to_sql(self, name, con, **kwargs):
+            rows_in_db[name] += len(self)
 
-    def test_loads_only_new_records(self, tmp_path, capsys):
-        df = pd.DataFrame({"id": [1, 2, 3, 4, 5], "value": [10, 20, 30, 40, 50]})
-        file = self._make_parquet(tmp_path, "test_table.parquet", df)
+        mock_conn.execute.side_effect = execute
+        clean_dfs = _make_clean_dfs(rows=3)
 
-        mock_conn = MagicMock()
-        mock_engine = MagicMock()
-        mock_engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
-        mock_engine.begin.return_value.__exit__ = MagicMock(return_value=False)
-
-        with patch(
-            "depi_project.etl.silver.load_script.get_last_loaded_id",
-            return_value=3,
-        ), patch(
-            "depi_project.etl.silver.load_script.update_watermark"
-        ) as mock_watermark:
-            load_incremental_file(mock_engine, file)
-
-        captured = capsys.readouterr()
-        assert "New rows: 2" in captured.out
-        mock_watermark.assert_called_once_with(mock_conn, "test_table", 5)
-
-    def test_deduplicates_ids_in_batch(self, tmp_path, capsys):
-        df = pd.DataFrame({"id": [1, 2, 2, 3], "value": [10, 20, 25, 30]})
-        file = self._make_parquet(tmp_path, "test_table.parquet", df)
-
-        mock_conn = MagicMock()
-        mock_engine = MagicMock()
-        mock_engine.begin.return_value.__enter__ = MagicMock(return_value=mock_conn)
-        mock_engine.begin.return_value.__exit__ = MagicMock(return_value=False)
-
-        with patch(
-            "depi_project.etl.silver.load_script.get_last_loaded_id",
-            return_value=None,
-        ), patch(
-            "depi_project.etl.silver.load_script.update_watermark"
+        with patch.object(
+            pd.DataFrame, "to_sql", autospec=True, side_effect=fake_to_sql
         ):
-            load_incremental_file(mock_engine, file)
+            load_all(clean_dfs)
+            load_all(clean_dfs)
 
-        captured = capsys.readouterr()
-        # After dedup, should have 3 rows (ids: 1, 2, 3)
-        assert "Total rows in Parquet: 3" in captured.out
+        assert rows_in_db == {table: 3 for table in LOAD_ORDER}
 
-    def test_empty_parquet_skips(self, tmp_path, capsys):
-        df = pd.DataFrame({"id": pd.array([], dtype="int64"), "value": pd.array([], dtype="int64")})
-        file = self._make_parquet(tmp_path, "test_table.parquet", df)
+    @patch("depi_project.etl.silver.loader.get_engine")
+    def test_failure_rolls_back_the_whole_refresh(self, mock_get_engine):
+        mock_engine, _ = _mock_engine()
+        mock_get_engine.return_value = mock_engine
+        inserted = []
 
-        mock_engine = MagicMock()
+        def fake_to_sql(self, name, con, **kwargs):
+            inserted.append(name)
+            if name == LOAD_ORDER[1]:
+                raise RuntimeError("insert failed")
 
-        load_incremental_file(mock_engine, file)
+        with patch.object(
+            pd.DataFrame, "to_sql", autospec=True, side_effect=fake_to_sql
+        ):
+            with pytest.raises(RuntimeError, match="insert failed"):
+                load_all(_make_clean_dfs())
 
-        captured = capsys.readouterr()
-        assert "No data found" in captured.out
-
-
-# =============================================================================
-# load_parquet_to_silver
-# =============================================================================
-
-
-class TestLoadParquetToSilver:
-    @patch("depi_project.etl.silver.load_script.get_engine")
-    @patch("depi_project.etl.silver.load_script.PARQUET_DIR")
-    def test_raises_if_parquet_dir_missing(self, mock_dir, mock_get_engine):
-        mock_dir.exists.return_value = False
-        mock_dir.__str__ = lambda self: "/nonexistent"
-
-        with pytest.raises(FileNotFoundError, match="Parquet directory not found"):
-            load_parquet_to_silver()
-
-    @patch("depi_project.etl.silver.load_script.get_engine")
-    @patch("depi_project.etl.silver.load_script.PARQUET_DIR")
-    @patch("depi_project.etl.silver.load_script.create_watermark_table")
-    def test_prints_message_when_no_files(self, mock_create, mock_dir, mock_get_engine, capsys):
-        mock_dir.exists.return_value = True
-        mock_dir.glob.return_value = []
-
-        load_parquet_to_silver()
-
-        captured = capsys.readouterr()
-        assert "No Parquet files found" in captured.out
-
-    @patch("depi_project.etl.silver.load_script.get_engine")
-    @patch("depi_project.etl.silver.load_script.PARQUET_DIR")
-    @patch("depi_project.etl.silver.load_script.create_watermark_table")
-    @patch("depi_project.etl.silver.load_script.load_incremental_file")
-    def test_skips_excluded_and_no_watermark_files(
-        self, mock_load, mock_create, mock_dir, mock_get_engine, capsys
-    ):
-        mock_dir.exists.return_value = True
-
-        # Simulate file list with excluded + no-watermark + valid
-        temp_file = MagicMock()
-        temp_file.name = "temp.parquet"
-        activity_file = MagicMock()
-        activity_file.name = "customer_activity.parquet"
-        valid_file = MagicMock()
-        valid_file.name = "users.parquet"
-
-        mock_dir.glob.return_value = [temp_file, activity_file, valid_file]
-
-        load_parquet_to_silver()
-
-        captured = capsys.readouterr()
-        assert "Skipping: temp.parquet" in captured.out
-        assert "Skipping: customer_activity.parquet" in captured.out
-
-        # Only the valid file should be loaded
-        mock_load.assert_called_once()
+        # The whole refresh uses one transaction. The context manager receives
+        # the exception, which makes SQLAlchemy roll back every table change.
+        mock_engine.begin.assert_called_once()
+        exit_args = mock_engine.begin.return_value.__exit__.call_args.args
+        assert exit_args[0] is RuntimeError
+        assert inserted == LOAD_ORDER[:2]

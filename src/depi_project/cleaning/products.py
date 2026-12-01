@@ -1,15 +1,8 @@
-from depi_project.etl.bronze.loader import load_table
-from depi_project.etl.silver.loader import load_to_silver
-
-TABLE = "products"
-SCHEMA = "bronze"
-
-
-def read_raw_products():
-    return load_table(SCHEMA, TABLE)
+"""Transformations for the products table."""
 
 
 def clean_products(df):
+    """Clean product data and return the transformed DataFrame."""
     id_cols = ["id", "distribution_center_id"]
     df[id_cols] = df[id_cols].astype("string")
 
@@ -21,13 +14,3 @@ def clean_products(df):
     df[["cost", "retail_price"]] = df[["cost", "retail_price"]].round(2)
 
     return df
-
-
-def run():
-    df = read_raw_products()
-    cleaned = clean_products(df)
-    load_to_silver(TABLE, cleaned)
-
-
-if __name__ == "__main__":
-    run()

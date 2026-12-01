@@ -1,15 +1,8 @@
-from depi_project.etl.bronze.loader import load_table
-from depi_project.etl.silver.loader import load_to_silver
-
-TABLE = "order_items"
-SCHEMA = "bronze"
-
-
-def read_raw_order_items():
-    return load_table(SCHEMA, TABLE)
+"""Transformations for the order_items table."""
 
 
 def clean_order_items(df):
+    """Clean order item data and return the transformed DataFrame."""
     id_cols = ["id", "order_id", "user_id", "product_id", "inventory_item_id"]
     df[id_cols] = df[id_cols].astype("string")
 
@@ -49,13 +42,3 @@ def clean_order_items(df):
     )
 
     return df
-
-
-def run():
-    df = read_raw_order_items()
-    cleaned = clean_order_items(df)
-    load_to_silver(TABLE, cleaned)
-
-
-if __name__ == "__main__":
-    run()
