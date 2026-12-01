@@ -101,7 +101,7 @@ flowchart TD
     B --> C["3️⃣ EXPORT\nSave as Parquet files\n(cleaned_data/*.parquet)"]
     C --> D["4️⃣ VALIDATE\nSchema, PK, FK checks\n(validation notebook + reports)"]
     D --> E["5️⃣ LOAD SILVER\nIncremental load with watermarks\n(silver/load_script.py)"]
-    E --> F["6️⃣ BUILD GOLD\nGalaxy schema SQL transforms\n(sql/gold/galaxy_schema_etl.sql)"]
+    E --> F["6️⃣ BUILD GOLD\nModular galaxy schema SQL\n(sql/gold/)"]
     F --> G["7️⃣ VERIFY\nSanity checks on row counts"]
 ```
 
@@ -223,7 +223,12 @@ depi-project/
 │   ├── silver/create/
 │   │   └── schema.sql              # Silver table DDL
 │   └── gold/
-│       └── galaxy_schema_etl.sql   # Full galaxy schema: DDL + INSERT
+│       ├── ddl/                    # Schema and table creation
+│       ├── dml/dimensions/         # One script per dimension load
+│       ├── dml/facts/              # One script per fact load
+│       ├── views/                  # View creation/refresh
+│       ├── validation/             # Row counts and data-quality checks
+│       └── README.md               # Gold execution order and dependencies
 │
 ├── 📂 validation/
 │   ├── 01_schema_validation.ipynb  # Validation checks notebook
@@ -344,11 +349,27 @@ This script:
 
 ### 4. Build Gold Layer
 
-Execute the galaxy schema SQL to build dimensions and facts:
+The Gold layer is split into modular scripts under `sql/gold/` (DDL, one file per
+dimension load, one file per fact load, views, and validation). Run the DDL first,
+then dimensions, then facts, then the view and validation checks:
 
 ```bash
-psql -h $DB_HOST -U $DB_USER -d $DB_NAME -f sql/gold/galaxy_schema_etl.sql
+# See sql/gold/README.md for the full dependency table and execution order.
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/ddl/01_create_schema.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/dimensions/01_load_dim_date.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/dimensions/02_load_dim_location.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/dimensions/03_load_dim_user.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/dimensions/04_load_dim_product.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/dimensions/05_load_dim_distribution_center.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/dimensions/06_load_dim_event_profile.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/facts/01_load_fact_sales.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/facts/02_load_fact_inventory.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/dml/facts/03_load_fact_events.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/views/01_create_vw_customer_activity.sql
+psql -h $DB_HOST -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f sql/gold/validation/02_data_quality_checks.sql
 ```
+
+No Gold script drops the schema or tables, so the commands are safe to re-run.
 
 ### 5. Run Tests
 
