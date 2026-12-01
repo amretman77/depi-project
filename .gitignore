@@ -47,3 +47,5 @@ htmlcov/
 *.bak
 #data
 cleaned_data/
+airflow/logs/
+notebooks/runs/
