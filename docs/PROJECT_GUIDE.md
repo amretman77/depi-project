@@ -427,7 +427,7 @@ If you're reviewing this as a portfolio project, here is what it shows:
 ## 🚀 Where to go next
 
 1. **Explore the model** — open [`sql/gold/galaxy_schema.svg`](../sql/gold/galaxy_schema.svg) and trace one fact to its dimensions.
-2. **Run one query** — try the revenue-by-category example in the [README](../README.md#-analytics-marts).
+2. **Run one query** — try the revenue-by-category example in the [README](../README.md#example-analytical-queries).
 3. **Read the loader** — [`src/depi_project/etl/silver/load_script.py`](../src/depi_project/etl/silver/load_script.py) is only ~70 lines.
 4. **Open the ML notebook** — see how warehouse tables become a leakage-safe feature set.
 5. **Improve something** — pick an item from the roadmap and open a PR.
