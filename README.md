@@ -40,7 +40,7 @@
 | Dimension | Verified implementation |
 |:--|:--|
 | **Source** | 7 operational tables in PostgreSQL `bronze` |
-| **Cleaned data** | **3,343,644 rows** across 7 Parquet files (~195 MB) |
+| **Cleaned data** | **3,343,644 rows** across 7 Parquet files (~187 MB) |
 | **Silver** | 7 typed, deduplicated tables; incremental append by `MAX(primary key)` |
 | **Gold** | **3 fact tables + 6 conformed dimensions + 1 analytics view** |
 | **Analytics** | **10 dbt models**, all materialized as views |
@@ -992,7 +992,7 @@ ORDER BY sold_pct DESC;
 | **Repeat purchasing is limited.** Roughly 37.5% of buyers have two or more orders. | Power BI repeat measure |
 | **The funnel is wide at the top.** 680,952 sessions and 180,952 purchasing sessions produce a 26.57% session-level conversion rate. | Events snapshot + Power BI measure |
 | **Delivery is not the bottleneck.** Delivered orders take about 3.9 days on average (0–8 days). | Power BI delivery measures |
-| **Acquisition source is not a strong churn differentiator.** Churn is roughly 66% across sources; signup age and customer tenure separate better. | Power BI churn page + documentation |
+| **Acquisition source is not a strong churn differentiator.** Churn stays between 65.2% and 66.6% across all five acquisition sources. | Gold sales + user data |
 
 ### Machine learning results
 
