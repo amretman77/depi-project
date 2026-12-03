@@ -45,6 +45,8 @@ Raw operational data
 📊 Analytics + 🤖 Machine Learning
 ```
 
+A separate **Kafka branch** replays cleaned website events from `silver.events` into `silver.events_stream`. It is a bounded demonstration path, not part of Gold.
+
 The final warehouse contains **3 fact tables** and **6 dimensions**, built from **3.4 million cleaned records**. Analysts can then ask questions like *"Which category has the best margin?"* or *"Which customers are about to churn?"* without touching raw data.
 
 ---
@@ -172,8 +174,11 @@ sequenceDiagram
 | `inventory_items` | One row per inventory unit | Stock, cost, and sold status |
 | `distribution_centers` | One row per warehouse | Fulfillment geography |
 | `events` | One row per event | Clickstream behavior and traffic source |
+| `events_stream` | One streamed copy of an event | Kafka replay target; not consumed by Gold |
 | `customer_reviews` | One row per review | Ratings and review text |
 | `customer_activity` | One row per customer | Derived first/last order + recency |
+
+> `events_stream` is created at runtime by the Kafka producer and consumer. `customer_reviews` and `customer_activity` are defined in the Silver DDL but are not created or loaded by the current pipeline; customer activity is derived in Gold as `gold.vw_customer_activity`.
 
 > **Grain** means *"what does one row represent?"* Always know the grain before you join.
 
@@ -261,9 +266,13 @@ This means a fact row **always** has a valid dimension key. Guest events and mis
 src/depi_project/
 ├── cleaning/check.py          → reusable validation functions
 ├── dbconnection/connection.py → one cached SQLAlchemy engine
-└── etl/
-    ├── bronze/loader.py       → load_table(schema, table)
-    └── silver/load_script.py  → incremental Parquet → Silver
+├── etl/
+│   ├── bronze/loader.py       → load_table(schema, table)
+│   └── silver/load_script.py  → incremental Parquet → Silver
+└── streaming/
+    ├── common.py              → topic, bootstrap, batch size, stream DDL
+    ├── producer.py            → silver.events → thelook.events
+    └── consumer.py            → thelook.events → silver.events_stream
 ```
 
 | File | Read it when you want to… |
@@ -272,6 +281,8 @@ src/depi_project/
 | `dbconnection/connection.py` | Change database credentials or pooling |
 | `etl/bronze/loader.py` | See how notebooks read source tables |
 | `etl/silver/load_script.py` | Add a table to the Silver load or debug incremental loads |
+| `streaming/producer.py` | See how the Kafka batch is selected and published |
+| `streaming/consumer.py` | Understand deduplication and offset-commit behavior |
 | `sql/silver/create/schema.sql` | Inspect Silver column types |
 | `sql/gold/galaxy_schema_etl.sql` | Understand or change the dimensional model |
 | `depi_dbt/.../models/*.sql` | See the business-facing analytics layer |
@@ -308,16 +319,23 @@ uv run jupyter lab validation/01_schema_validation.ipynb
 # 3. Load Silver
 uv run python -m depi_project.etl.silver.load_script
 
-# 4. Build Gold
+# 4. Stream events through Kafka (optional)
+cd airflow && docker compose up -d kafka && cd ..
+uv pip install kafka-python-ng
+export KAFKA_BOOTSTRAP=localhost:9094
+uv run python -m depi_project.streaming.producer
+uv run python -m depi_project.streaming.consumer
+
+# 5. Build Gold
 set -a && source .env && set +a
 psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
      -f sql/gold/galaxy_schema_etl.sql
 
-# 5. Build analytics marts (optional)
+# 6. Build analytics marts (optional)
 cd depi_dbt/depi_analytics_new
 dbt run
 
-# 6. Test
+# 7. Test
 cd ../..
 uv run pytest tests/ -v
 ```
@@ -383,6 +401,8 @@ The ML notebook goes one step further: it asks *"which customers will still be a
 | Database connection error | Missing or wrong `.env` | Check `DB_*` values and run `python -m depi_project.dbconnection.connection` |
 | Foreign-key violation in Gold | Orphan keys in Silver | Re-run the validation notebook and inspect `foreign_key_report.csv` |
 | `dbt` can't find a profile | No `~/.dbt/profiles.yml` entry | Add a `depi_analytics_new` profile pointing at PostgreSQL |
+| `ModuleNotFoundError: kafka` | The client is not in the uv environment | Run `uv pip install kafka-python-ng` |
+| `NoBrokersAvailable` outside Docker | The producer is using the in-cluster default | Set `KAFKA_BOOTSTRAP=localhost:9094` and start the `kafka` Compose service |
 | Mermaid diagram doesn't render | Viewer doesn't support Mermaid | View the README on GitHub, or open `sql/gold/galaxy_schema.svg` |
 
 ---
@@ -403,6 +423,8 @@ The ML notebook goes one step further: it asks *"which customers will still be a
 | **High-water mark** | The maximum key already loaded, used to find new rows |
 | **Idempotent** | Safe to run repeatedly with the same result |
 | **Parquet** | A compressed, columnar file format optimized for analytics |
+| **Kafka** | A distributed event log; here it carries a bounded batch of cleaned events |
+| **Consumer group** | A named set of Kafka consumers that share offsets; this project uses `depi-events-stream` |
 | **dbt** | A SQL transformation framework that builds and documents models |
 | **Data leakage** | Using information from the future/target period in model features |
 | **ROC-AUC** | A ranking metric for classifiers across all thresholds |
@@ -418,6 +440,7 @@ If you're reviewing this as a portfolio project, here is what it shows:
 - **Dimensional modeling** — facts, dimensions, grains, surrogate keys, unknown members
 - **Data quality discipline** — validation reports and reusable checks
 - **Production habits** — idempotent loads, transactions, environment config, tests
+- **Event streaming** — a bounded Kafka producer/consumer with deduplication and ordered offset commits
 - **Analytics engineering** — dbt marts with real business logic
 - **ML maturity** — leakage guards, cross-validation, threshold tuning, baseline comparison
 - **Communication** — documented decisions, diagrams, and a reproducible setup

@@ -4,17 +4,19 @@
 
 # DEPI E-Commerce Data Warehouse
 
-**A medallion data platform on PostgreSQL: notebook-based cleaning, an incremental Silver load, a galaxy-schema Gold layer, ten dbt views, a three-page Power BI report, and a leakage-safe churn benchmark.**
+**A medallion data platform on PostgreSQL: notebook-based cleaning, an incremental Silver load, a Kafka event-stream branch, a galaxy-schema Gold layer, ten dbt views, a three-page Power BI report, and a leakage-safe churn benchmark.**
 
 <p>
   <img src="https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.13"/>
   <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL"/>
   <img src="https://img.shields.io/badge/Apache_Airflow-2.10.5-017CEE?style=for-the-badge&logo=apacheairflow&logoColor=white" alt="Apache Airflow"/>
+  <img src="https://img.shields.io/badge/Apache_Kafka-3.9.0-231F20?style=for-the-badge&logo=apachekafka&logoColor=white" alt="Apache Kafka"/>
   <img src="https://img.shields.io/badge/dbt-1.12-FF694B?style=for-the-badge&logo=dbt&logoColor=white" alt="dbt"/>
   <img src="https://img.shields.io/badge/Power_BI-3_pages-F2C811?style=for-the-badge&logo=powerbi&logoColor=black" alt="Power BI"/>
   <img src="https://img.shields.io/badge/scikit--learn-1.9-F7931E?style=for-the-badge&logo=scikitlearn&logoColor=white" alt="scikit-learn"/>
   <img src="https://img.shields.io/badge/Apache_Parquet-50ABF1?style=for-the-badge&logo=apacheparquet&logoColor=white" alt="Apache Parquet"/>
   <img src="https://img.shields.io/badge/pytest-60_passing-2ea44f?style=for-the-badge&logo=pytest&logoColor=white" alt="60 tests passing"/>
+  <a href="https://github.com/amretman77/depi-project/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/amretman77/depi-project/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI" alt="CI Status"/></a>
 </p>
 
 <p>
@@ -23,6 +25,7 @@
   <a href="#end-to-end-pipeline"><b>Pipeline</b></a> ·
   <a href="#database-architecture"><b>Data Model</b></a> ·
   <a href="#airflow-orchestration"><b>Airflow</b></a> ·
+  <a href="#kafka-event-streaming"><b>Streaming</b></a> ·
   <a href="#dbt-analytics-models"><b>dbt</b></a> ·
   <a href="#power-bi-report"><b>Power BI</b></a> ·
   <a href="#installation-and-setup"><b>Setup</b></a> ·
@@ -31,33 +34,66 @@
 
 </div>
 
-> **Project boundary.** The repository starts at the **Bronze** schema in PostgreSQL. It does **not** ship the raw source dataset, a Bronze ingestion job, or credentials. Everything after Bronze is reproducible from the code and SQL in this repository.
+> **Project boundary.** The repository starts at the **Bronze** schema in PostgreSQL. It does **not** ship the raw source dataset, a Bronze ingestion job, or credentials. Everything after Bronze is reproducible from the code and SQL in this repository. The Kafka branch starts later, from cleaned `silver.events`.
+
+<details>
+<summary><b>Table of Contents</b></summary>
+
+- [At a Glance](#at-a-glance)
+- [Project Overview](#project-overview)
+- [Business Problem](#business-problem)
+- [Key Features](#key-features)
+- [Technology Stack](#technology-stack)
+- [System Architecture](#system-architecture)
+- [End-to-End Data Pipeline](#end-to-end-pipeline)
+- [Data Sources and Dataset Description](#data-sources)
+- [Database Architecture](#database-architecture)
+- [Medallion Layers](#medallion-layers)
+- [Data Cleaning and Transformation](#cleaning--transformation)
+- [Apache Airflow Orchestration](#airflow-orchestration)
+- [Kafka Event Streaming](#kafka-event-streaming)
+- [dbt Analytics Models](#dbt-analytics-models)
+- [Power BI Report](#power-bi-report)
+- [Project Directory Structure](#project-directory-structure)
+- [Installation and Setup](#installation-and-setup)
+- [Environment Configuration](#environment-configuration)
+- [How to Run the Project](#how-to-run)
+- [Testing and Data Quality](#testing-and-data-quality)
+- [Example Analytical Queries](#example-analytical-queries)
+- [Project Results and Insights](#project-results-and-insights)
+- [Learning Outcomes](#learning-outcomes)
+- [Future Improvements](#future-improvements)
+- [Contributors](#contributors)
+
+</details>
 
 ---
 
+<a id="at-a-glance"></a>
 ## At a Glance
 
 | Dimension | Verified implementation |
 |:--|:--|
 | **Source** | 7 operational tables in PostgreSQL `bronze` |
 | **Cleaned data** | **3,343,644 rows** across 7 Parquet files (~187 MB) |
-| **Silver** | 7 typed, deduplicated tables; incremental append by `MAX(primary key)` |
+| **Silver** | 7 typed, deduplicated tables; incremental append by `MAX(primary key)`; plus an `events_stream` replay copy |
+| **Streaming** | Kafka 3.9.0 topic `thelook.events`; producer publishes up to **1,000 new `silver.events` rows per run**; consumer appends unseen ids to `silver.events_stream` |
 | **Gold** | **3 fact tables + 6 conformed dimensions + 1 analytics view** |
 | **Analytics** | **10 dbt models**, all materialized as views |
 | **BI** | **3-page Power BI template**, 28 visuals, 19 DAX measures |
 | **ML** | 4-model churn benchmark; best committed ROC-AUC **0.585** |
-| **Orchestration** | Airflow DAG `depi_notebooks_to_silver`, daily at 02:00 Africa/Cairo |
+| **Orchestration** | Airflow DAG `depi_notebooks_to_silver` — **11 tasks**, daily at 02:00 Africa/Cairo |
 | **Quality** | **60 pytest tests**; 7/7 primary-key and 9/9 foreign-key checks pass |
-| **Stack** | Python 3.13 · PostgreSQL · Parquet · Airflow · dbt · Power BI · scikit-learn |
+| **Stack** | Python 3.13 · PostgreSQL · Parquet · Airflow · Kafka · dbt · Power BI · scikit-learn |
 
-<sub>Counts come from the committed Parquet snapshot, the validation CSV reports, the dbt manifest, the Power BI template, and the test suite. “3.34M” refers to the seven cleaned source tables; the Gold view adds 79,894 derived customer-activity rows.</sub>
+<sub>Counts come from the local Parquet snapshot, the validation CSV reports, the dbt project, the Power BI template, and the test suite. “3.34M” refers to the seven cleaned source tables; the Gold view adds 79,894 derived customer-activity rows. Kafka moves a bounded batch, so the stream table has no fixed expected row count.</sub>
 
 ---
 
 <a id="project-overview"></a>
 ## 🧭 Project Overview
 
-This is an end-to-end **e-commerce analytics warehouse** built for the Digital Egypt Pioneers Initiative (DEPI). Raw operational data is extracted from PostgreSQL, cleaned and validated in notebooks, exported to Parquet, loaded incrementally into a Silver schema, modeled into a Gold galaxy schema, and served through dbt, Power BI, and a churn-prediction notebook.
+This is an end-to-end **e-commerce analytics warehouse** built for the Digital Egypt Pioneers Initiative (DEPI). Raw operational data is extracted from PostgreSQL, cleaned and validated in notebooks, exported to Parquet, loaded incrementally into a Silver schema, and modeled into a Gold galaxy schema. A bounded Kafka branch replays new website events from Silver into a separate stream table, while dbt, Power BI, and a churn-prediction notebook serve analytics and machine learning.
 
 The design goal is not “move data from A to B.” It is to make every downstream number **traceable to a defined layer, a known grain, and a repeatable command**.
 
@@ -67,6 +103,7 @@ The design goal is not “move data from A to B.” It is to make every downstre
 - **Cleaning** in seven notebooks that profile, type-cast, normalize, and export Parquet.
 - **Validation** in a dedicated notebook that writes schema, primary-key, foreign-key, and missing-value reports.
 - **Incremental Silver loading** with per-table transactions, primary-key deduplication, and high-water-mark filtering.
+- **Kafka event streaming** from `silver.events` into `silver.events_stream`, orchestrated as a producer → topic → consumer chain.
 - **Dimensional modeling** in SQL: three facts, six conformed dimensions, unknown members, and an activity view.
 - **Analytics engineering** with ten dbt views over the Gold schema.
 - **Business intelligence** through a documented three-page Power BI template.
@@ -79,6 +116,8 @@ The design goal is not “move data from A to B.” It is to make every downstre
 - There is **no Bronze ingestion script** and no raw data in the repository.
 - The validation notebook **reports** issues; it does not fail the pipeline. Quality gates are on the roadmap.
 - The Airflow DAG does **not** yet run validation, the Gold rebuild, dbt, Power BI refresh, or ML.
+- The Kafka path is a **bounded batch bridge**, not a continuous streaming service: one run moves at most 1,000 rows, only `events` are streamed, and `silver.events_stream` is not consumed by Gold, dbt, or Power BI.
+- The streaming client `kafka-python-ng` is installed in the Airflow image but is **not declared in `pyproject.toml`**, so local streaming runs need an explicit install.
 - The Power BI artifact is a **`.pbit` template**, not a `.pbix` with embedded data or a screenshot.
 - dbt has **no tests, sources, or snapshots** in the current project.
 
@@ -91,7 +130,8 @@ These boundaries matter: they separate what the repository proves from what it m
 3. Preserve meaning in nulls instead of hiding it with blanket imputation.
 4. Model sales, inventory, and clickstream as separate fact processes sharing conformed dimensions.
 5. Expose business concepts through dbt views rather than ad-hoc joins.
-6. Produce a BI layer and an ML baseline that are honest about their limitations.
+6. Exercise a bounded event-stream path with explicit delivery, batching, and idempotency semantics.
+7. Produce a BI layer and an ML baseline that are honest about their limitations.
 
 ---
 
@@ -132,13 +172,14 @@ This project creates a **single modeled warehouse** where:
 - **Medallion architecture with real boundaries** — raw Bronze, typed Silver, modeled Gold; each layer has a different storage and contract.
 - **Reusable cleaning library** — `src/depi_project/cleaning/check.py` provides dataframe guards, type selectors, null/duplicate profiling, and numeric/categorical validity checks.
 - **Incremental Silver loading** — each table has a natural key; the loader reads `MAX(key)`, filters newer rows, deduplicates, sorts, and appends in 10,000-row chunks inside a transaction.
+- **Bounded Kafka event stream** — `silver.events` → `thelook.events` → `silver.events_stream`, moving at most 1,000 rows per run with id-based deduplication and an offset commit only after the database write.
 - **Galaxy schema, not a single wide table** — sales, inventory, and events have different grains and share six conformed dimensions.
 - **Unknown-member handling** — `dim_date`, `dim_location`, `dim_user`, and `dim_product` include deliberate unknown rows so facts never break on missing references.
 - **Validation as an artifact** — four CSV reports capture schema, primary-key, foreign-key, and missing-value evidence.
 - **Ten dbt views** — business-facing SQL for revenue, customers, products, brands, geography, inventory, and orders.
 - **Three-page Power BI report** — sales overview, customer churn, and website funnel, backed by 19 DAX measures.
 - **Leakage-safe ML benchmark** — features stop at `2021-06-08`; the target describes the following 365 days.
-- **Airflow orchestration** — seven notebook tasks fan in to a Parquet check and a Silver load.
+- **Airflow orchestration** — seven notebook tasks fan in to a Parquet check, the Silver load, and a Kafka send/read pair.
 - **60 automated tests** — fast unit tests with mocks and temporary Parquet files, no live database required.
 
 ---
@@ -153,15 +194,18 @@ This project creates a **single modeled warehouse** where:
 | **DB access** | SQLAlchemy 2.1 · psycopg2 2.9 | Cached engine, transactions, typed SQL execution |
 | **Data processing** | pandas 3.1 · NumPy | Cleaning, profiling, feature engineering |
 | **Storage format** | Apache Parquet · PyArrow 26 | Columnar hand-off between notebooks and the loader |
-| **Orchestration** | Apache Airflow 2.10.5 · LocalExecutor · Papermill | Headless notebook execution and Silver loading |
-| **Transformations** | SQL + dbt Core 1.12 · dbt-postgres | Galaxy schema and ten analytics views |
+| **Orchestration** | Apache Airflow 2.10.5 · LocalExecutor · Papermill | Headless notebook execution, Silver loading, and the Kafka send/read pair |
+| **Event streaming** | Apache Kafka 3.9.0 · kafka-python-ng | Bounded `silver.events` → `thelook.events` → `silver.events_stream` bridge |
+| **Transformations** | SQL + dbt Core 1.12.7 · dbt-postgres | Galaxy schema and ten analytics views |
 | **BI** | Power BI Desktop · DAX | Three-page report template |
 | **ML** | scikit-learn 1.9 · XGBoost 3.4 | Churn benchmark and diagnostics |
 | **Visualization** | Matplotlib · Seaborn | EDA and model evaluation figures |
 | **Testing** | pytest 9.2 | 60 unit tests |
+| **Containerization** | Docker · Docker Compose | Multi-service Airflow 2.10.5, metadata PostgreSQL 13, and Kafka 3.9.0 stack |
+| **CI/CD** | GitHub Actions | Automated `pytest`, `dbt parse`, and Airflow `DagBag` verification |
 | **Packaging** | uv · `pyproject.toml` | Reproducible Python environment |
 
-<sub>The Airflow image deliberately pins `numpy==1.26.4`, `pandas==2.1.4`, and `pyarrow==19.0.0` for compatibility with the Airflow 2.10.5 base image. The local `uv` environment uses the newer versions declared in `pyproject.toml`.</sub>
+<sub>The Airflow image deliberately pins `numpy==1.26.4`, `pandas==2.1.4`, and `pyarrow==19.0.0` for compatibility with the Airflow 2.10.5 base image. It also installs `kafka-python-ng`; that client is not listed in `pyproject.toml`, so local streaming runs need a separate install. The local `uv` environment uses the newer versions declared in `pyproject.toml`.</sub>
 
 ---
 
@@ -169,7 +213,7 @@ This project creates a **single modeled warehouse** where:
 ## 🏛️ System Architecture
 
 <p align="center">
-  <img src="docs/images/architecture.svg" alt="Platform architecture: Bronze source, Python/Parquet cleaning, Silver warehouse, Gold galaxy schema, and serving layer, with the Airflow boundary highlighted" width="100%"/>
+  <img src="docs/images/architecture.svg" alt="Platform architecture: Bronze source, Python/Parquet cleaning, Silver warehouse, Kafka event branch, Gold galaxy schema, and serving layer, with the Airflow boundary highlighted" width="100%"/>
 </p>
 
 ### Components
@@ -180,6 +224,7 @@ This project creates a **single modeled warehouse** where:
 | **Cleaning notebooks** | Profile, cast, normalize, and export each table | `notebooks/*.ipynb`, `cleaned_data/*.parquet` |
 | **Validation** | Audit schema, keys, relationships, and nulls | `validation/01_schema_validation.ipynb`, `validation/reports/*.csv` |
 | **Silver loader** | Incrementally append new rows with deduplication | `src/depi_project/etl/silver/load_script.py` |
+| **Kafka stream** | Move a bounded batch of new events from Silver through a topic and back into a stream table | `src/depi_project/streaming/` |
 | **Gold SQL** | Build dimensions, facts, and the activity view | `sql/gold/galaxy_schema_etl.sql` |
 | **dbt project** | Publish ten business-facing views | `depi_dbt/depi_analytics_new/models/*.sql` |
 | **Power BI** | Three-page analytical report | `powerbi/customer_churn_depi.pbit` |
@@ -188,7 +233,10 @@ This project creates a **single modeled warehouse** where:
 
 ### The orchestration boundary
 
-The architecture diagram highlights an important distinction: **Airflow currently orchestrates cleaning and Silver loading only**. The Gold rebuild, dbt run, Power BI refresh, and ML training are explicit downstream steps. They are documented and reproducible, but they are not yet DAG tasks.
+The diagram highlights two important distinctions:
+
+1. **Airflow orchestrates cleaning, Silver loading, and the bounded Kafka branch.** The Gold rebuild, dbt run, Power BI refresh, and ML training remain explicit downstream steps — documented and reproducible, but not DAG tasks.
+2. **Streaming is a branch, not a layer.** The producer reads `silver.events`, publishes to Kafka, and the consumer appends to `silver.events_stream`. Gold and every serving consumer still read the original `silver.events` path.
 
 ---
 
@@ -198,13 +246,17 @@ The architecture diagram highlights an important distinction: **Airflow currentl
 ```mermaid
 flowchart LR
     A["PostgreSQL<br/>bronze · 7 tables"] --> B["7 cleaning<br/>notebooks"]
-    B --> C["Parquet<br/>3,343,644 rows"]
+    B --> C["cleaned_data/*.parquet<br/>3,343,644 rows"]
     C --> D["Validation<br/>4 CSV reports"]
+    C --> U["user_info.ipynb<br/>customer_activity.parquet"]
+    C --> H["Power BI<br/>3 pages · 19 DAX measures"]
+    U --> H
     C --> E["Silver loader<br/>MAX(pk) append"]
-    E --> F["Gold galaxy<br/>3 facts · 6 dims"]
+    E --> K["Kafka topic<br/>thelook.events"]
+    K --> L["silver.events_stream<br/>≤1,000 rows per run"]
+    E --> F["Gold galaxy<br/>3 facts · 6 dims · 1 view"]
     F --> G["10 dbt<br/>views"]
-    G --> H["Power BI<br/>3 pages"]
-    F --> I["ML notebook<br/>4 models"]
+    F --> I["ML notebook<br/>4 churn models"]
 ```
 
 ### Stage-by-stage
@@ -215,15 +267,17 @@ flowchart LR
 | 2 | **Clean** | Raw DataFrames | `cleaned_data/*.parquet` | Seven notebooks in `notebooks/` |
 | 3 | **Validate** | Cleaned Parquet | `validation/reports/*.csv` | `validation/01_schema_validation.ipynb` |
 | 4 | **Load Silver** | Parquet files | Typed, deduplicated `silver` tables | `python -m depi_project.etl.silver.load_script` |
-| 5 | **Model Gold** | `silver` tables | 3 facts, 6 dimensions, 1 view | `sql/gold/galaxy_schema_etl.sql` |
-| 6 | **Publish marts** | `gold` tables | 10 dbt views | `dbt run` |
-| 7 | **Serve** | Gold + Parquet | BI pages, churn benchmark | Power BI template, ML notebook |
+| 5 | **Stream events** | `silver.events` | New rows in `silver.events_stream` | `depi_project.streaming.producer` → Kafka → `consumer` |
+| 6 | **Model Gold** | `silver` tables | 3 facts, 6 dimensions, 1 view | `sql/gold/galaxy_schema_etl.sql` |
+| 7 | **Publish marts** | `gold` tables | 10 dbt views | `dbt run` |
+| 8 | **Serve** | Gold + Parquet | BI pages, churn benchmark | Power BI template, ML notebook |
 
 ### Expected checkpoints
 
 | Object | Expected rows | Verified in |
 |:--|------:|:--|
 | `silver.events` | 2,420,738 | live warehouse |
+| `silver.events_stream` | up to +1,000 per producer run (batch cap) | Airflow task logs |
 | `gold.fact_events` | 2,420,738 | SQL sanity check |
 | `gold.fact_inventory` | 487,901 | SQL sanity check |
 | `gold.fact_sales` | 180,952 | SQL sanity check |
@@ -239,6 +293,8 @@ flowchart LR
 ## 🗃️ Data Sources and Dataset Description
 
 The source is an e-commerce operational dataset exposed as seven tables in PostgreSQL’s `bronze` schema. The cleaned snapshot covers orders from **12 January 2019 to 8 June 2022**. The repository does not include raw data files or an ingestion job for Bronze.
+
+The Kafka branch does not read Bronze. It replays rows that have already been cleaned and loaded into `silver.events`.
 
 | Table | Rows | Columns | Grain | Key columns |
 |:--|------:|------:|:--|:--|
@@ -269,7 +325,7 @@ The validation report documents five columns with missing values. They are not a
 - `orders.delivered_at` is **65.10% null** and `orders.shipped_at` is **34.96% null** — the order is still in an earlier lifecycle state.
 - `inventory_items.sold_at` is **62.91% null** — the unit has not been sold; `is_sold = 0` captures that.
 
-> **Additional DDL.** `sql/silver/create/schema.sql` also defines `customer_reviews` and a legacy `customer_activity` table. Neither is loaded by the current Python loader, and neither exists in the live Silver schema. Customer activity is computed in Gold as `gold.vw_customer_activity`.
+> **Additional DDL.** `sql/silver/create/schema.sql` also defines `customer_reviews` and a legacy `customer_activity` table. Neither is loaded by the current Python loader, and neither exists in the live Silver schema. Customer activity is computed in Gold as `gold.vw_customer_activity`. Separately, the streaming producer and consumer create `silver.events_stream` at runtime with `CREATE TABLE IF NOT EXISTS ... (LIKE silver.events INCLUDING DEFAULTS)`.
 
 ---
 
@@ -285,7 +341,7 @@ The validation report documents five columns with missing values. They are not a
 | Schema | Objects | Created by | Notes |
 |:--|:--|:--|:--|
 | `bronze` | 7 tables | External source load | Assumed prerequisite |
-| `silver` | 7 tables | Silver loader (`to_sql`) | Optional typed DDL in `sql/silver/create/schema.sql` |
+| `silver` | 7 loaded tables + `events_stream` | Silver loader; streaming producer/consumer | Optional typed DDL in `sql/silver/create/schema.sql`; the stream table is created on first use |
 | `gold` | 3 facts, 6 dimensions, 1 view | `galaxy_schema_etl.sql` | Full rebuild |
 | `gold` (dbt) | 10 views | `dbt run` | Target schema configured in the dbt profile |
 
@@ -307,6 +363,10 @@ The validation report documents five columns with missing values. They are not a
 | `gold.dim_location` | Geography | city, state, country, postal code |
 | `gold.dim_distribution_center` | Fulfillment center | center name |
 | `gold.dim_event_profile` | Event context | event type × browser × traffic source |
+
+### The stream table
+
+`silver.events_stream` is a structural copy of `silver.events` (`LIKE ... INCLUDING DEFAULTS`). It is not a new warehouse layer and it is not joined into Gold. It exists to demonstrate a bounded Kafka producer/consumer path while preserving the original Silver table as the system of record for events.
 
 ### Modeling decisions
 
@@ -333,16 +393,17 @@ The validation report documents five columns with missing values. They are not a
 | Layer | Storage | Objects | Scale | Guarantee | Implemented by |
 |:--|:--|:--|:--|:--|:--|
 | 🥉 **Bronze** | PostgreSQL `bronze` | 7 source tables | 3,343,644 rows | Raw, untouched operational data | External prerequisite |
-| 🥈 **Silver** | PostgreSQL `silver` | 7 loaded tables | 3,343,644 rows | Typed, deduplicated, analysis-safe | `load_script.py` |
+| 🥈 **Silver** | PostgreSQL `silver` | 7 loaded tables + `events_stream` | 3,343,644 rows + streamed batches | Typed, deduplicated, analysis-safe; event copy is replayable | `load_script.py`, `streaming/` |
 | 🥇 **Gold** | PostgreSQL `gold` | 3 facts + 6 dims + 1 view | 3,089,591 fact rows | Conformed keys, query-ready model | `galaxy_schema_etl.sql` |
 | 📊 **Serving** | PostgreSQL views + BI/ML | 10 dbt views, 3 BI pages, 4 models | — | Business concepts, not raw joins | dbt, Power BI, scikit-learn |
 
 ### The layer contract
 
 1. **Bronze is immutable in this repository.** Nothing writes back to it.
-2. **Silver is the first reusable dataset.** IDs are strings, dates are timestamps, duplicates are removed by primary key, and rows are appended only after the current maximum key.
-3. **Gold is the only layer consumers should query.** It owns the dimensional model, conformed keys, and business measures.
-4. **dbt does not re-clean data.** It publishes views over `gold.*`; the warehouse remains the source of truth.
+2. **Silver is the first reusable dataset.** IDs are strings, dates are timestamps, duplicates are removed by primary key, and rows are appended only after the current maximum key. The high-water mark is compared as text, so the loader assumes monotonically ordered source keys; that holds for this snapshot but is not a general watermark.
+3. **Silver also owns the stream copy.** `events_stream` is an idempotent replay target for the Kafka branch, not a replacement for `events`.
+4. **Gold is the only warehouse layer consumers should query.** It owns the dimensional model, conformed keys, and business measures.
+5. **dbt does not re-clean data.** It publishes views over `gold.*`; the warehouse remains the source of truth.
 
 > `customer_activity.parquet` is generated by `notebooks/user_info.ipynb` for the Power BI report and is not part of the seven-table Silver load. In the warehouse, customer activity is derived in Gold.
 
@@ -362,7 +423,9 @@ Each source table has a dedicated notebook. The notebooks are intentionally narr
 | `orders.ipynb` | Cast IDs; drop `gender`, `_ingested_at`; check date ordering; retain lifecycle timestamps | `orders.parquet` |
 | `order_items.ipynb` | Cast IDs; drop `_ingested_at`; round `sale_price`; check date ordering; drop duplicated date columns because `orders` owns them | `order_items.parquet` |
 | `events.ipynb` | Cast IDs; derive `user_type` (`registered` vs `guest`); drop `_ingested_at` | `events.parquet` |
-| `user_info.ipynb` | Aggregate first/last order date and days since last order per customer | `customer_activity.parquet` (auxiliary) |
+| `user_info.ipynb` | Aggregate first/last order date and days since last order per purchasing customer | `customer_activity.parquet` (auxiliary) |
+
+`events.parquet` feeds both the Silver loader and, indirectly, the Kafka producer: the producer selects from the already-loaded `silver.events` table.
 
 ### Cross-cutting rules
 
@@ -396,7 +459,7 @@ The functions raise `TypeError` for non-DataFrames and print structured reports.
 ## 🌬️ Apache Airflow Orchestration
 
 <p align="center">
-  <img src="docs/images/airflow_dag.svg" alt="Airflow DAG: seven notebook tasks fan in to check_parquet_files, then load_silver" width="100%"/>
+  <img src="docs/images/airflow_dag.svg" alt="Airflow DAG: seven notebook tasks fan in to check_parquet_files, then load_silver, then the Kafka send/read pair" width="100%"/>
 </p>
 
 ### DAG configuration
@@ -412,6 +475,7 @@ The functions raise `TypeError` for non-DataFrames and print structured reports.
 | **Executor** | `LocalExecutor` |
 | **Max active tasks** | 3 |
 | **Retries** | 1, with a 2-minute delay |
+| **Tasks** | 11 — 7 notebooks, Parquet check, Silver load, Kafka send, Kafka read |
 | **Tags** | `depi`, `etl` |
 
 ### Tasks and dependencies
@@ -421,20 +485,20 @@ run_users ─┐
 run_products ─┤
 run_distribution_centers ─┤
 run_inventory_items ─┼──> check_parquet_files ──> load_silver
-run_orders ─┤
-run_order_items ─┤
-run_events ─┘
+run_orders ─┤                                      │
+run_order_items ─┤                                 ▼
+run_events ─┘                              send_to_kafka ──> read_from_kafka
 ```
 
-Each notebook is executed with **Papermill** against `/opt/airflow/project/notebooks`; executed copies are written to `notebooks/runs/{ds}/`. The check task fails if any of the seven expected Parquet files is missing or empty. The load task invokes `main()` from the Silver loader.
+Each notebook is executed with **Papermill** against `/opt/airflow/project/notebooks`; executed copies are written to `notebooks/runs/{ds}/`. The check task fails if any of the seven expected Parquet files is missing or empty. The load task invokes `main()` from the Silver loader. The final two tasks invoke the streaming producer and consumer: the producer publishes one batch of new `silver.events` rows, and the consumer appends unseen ids to `silver.events_stream`.
 
 ### What the DAG does not do
 
-The DAG stops at Silver. It does **not** run `user_info.ipynb`, validation, the Gold SQL rebuild, dbt, Power BI refresh, or ML training. This is deliberate scope, not an implied workflow. Extending it is a roadmap item.
+The DAG stops after the Kafka read. It does **not** run `user_info.ipynb`, validation, the Gold SQL rebuild, dbt, Power BI refresh, or ML training. This is deliberate scope, not an implied workflow. Extending it is a roadmap item.
 
 ### Running Airflow locally
 
-The Docker Compose stack builds an Airflow 2.10.5 image with the pinned notebook dependencies. The base compose file sets `DB_HOST=host.docker.internal` and mounts the repository at `/opt/airflow/project`.
+The Docker Compose stack builds an Airflow 2.10.5 image with the pinned notebook dependencies and runs a single-node Apache Kafka 3.9.0 broker alongside Airflow. The base compose file sets `DB_HOST=host.docker.internal` and mounts the repository at `/opt/airflow/project`. Airflow containers reach Kafka at `kafka:9092`; the broker exposes `localhost:9094` to the host.
 
 The base environment block does not forward the other `DB_*` variables. A ready-to-use override is included:
 
@@ -448,6 +512,85 @@ docker compose up -d --build
 The override forwards the root `.env` into the webserver, scheduler, and init containers. Open **http://localhost:8080**. The compose defaults create a local `airflow` user; change the default credentials for anything beyond local development.
 
 > The DAG is paused at creation (`DAGS_ARE_PAUSED_AT_CREATION=true`). Unpause it in the UI or trigger it manually after the first run.
+
+---
+
+<a id="kafka-event-streaming"></a>
+## 🔀 Kafka Event Streaming
+
+The repository includes a **bounded event-stream branch** built on Apache Kafka. It is deliberately small and inspectable: one producer, one topic, one consumer, and one append-only target table.
+
+```mermaid
+flowchart LR
+    S["silver.events<br/>2,420,738 rows"] -->|"producer<br/>next 1,000 by id"| T["Kafka topic<br/>thelook.events"]
+    T -->|"consumer group<br/>depi-events-stream"| D["silver.events_stream<br/>append unseen ids"]
+```
+
+### Stream configuration
+
+| Setting | Default | Where it is defined |
+|:--|:--|:--|
+| **Topic** | `thelook.events` | `KAFKA_TOPIC` in `streaming/common.py` |
+| **Bootstrap (inside Compose)** | `kafka:9092` | `KAFKA_BOOTSTRAP` |
+| **Bootstrap (from the host)** | `localhost:9094` | Compose external listener |
+| **Consumer group** | `depi-events-stream` | `streaming/consumer.py` |
+| **Batch size** | `1,000` rows | `STREAM_BATCH_SIZE` |
+| **Source** | `silver.events` | `streaming/common.py` |
+| **Target** | `silver.events_stream` | created with `LIKE silver.events` |
+
+### Producer
+
+`src/depi_project/streaming/producer.py`:
+
+1. Reads `MAX(id)` from `silver.events_stream` as the high-water mark.
+2. Selects the next 1,000 rows from `silver.events` ordered by `id`.
+3. Serializes them as JSON records and publishes them to `thelook.events`.
+4. Flushes and closes the producer.
+
+On an empty stream table, the first run starts at the beginning of `silver.events`; it does not jump to the newest events. Replaying the full 2.42M-event table would therefore take many scheduled runs.
+
+> Event `id` is stored as text. Both the producer watermark and its `ORDER BY id` are therefore lexicographic: a batch is the next 1,000 ids in string order, not in event-time order. The walk still advances through the table, but a numeric sequence or ingestion timestamp would be a safer cursor.
+
+### Consumer
+
+`src/depi_project/streaming/consumer.py`:
+
+1. Subscribes to `thelook.events` with group `depi-events-stream`.
+2. Reads available messages until the 10-second consumer timeout.
+3. Deduplicates the batch by event `id`.
+4. Queries `silver.events_stream` for ids that already exist and keeps only new rows.
+5. Appends in 5,000-row chunks inside one database transaction.
+6. Commits offsets **only after** the database write succeeds.
+
+The effective contract is **at-least-once delivery with an idempotent sink**: redelivered messages are filtered by primary key, but there is no Kafka transaction spanning the database write and the offset commit.
+
+### Running the stream locally
+
+Start Kafka from the Compose stack, install the client in the local environment, and point the bootstrap at the host listener:
+
+```bash
+cd airflow
+docker compose up -d kafka
+cd ..
+
+uv pip install kafka-python-ng
+export KAFKA_BOOTSTRAP=localhost:9094
+
+# Requires silver.events to contain rows
+uv run python -m depi_project.streaming.producer
+uv run python -m depi_project.streaming.consumer
+```
+
+Inside the Airflow stack, the same modules run with the default `kafka:9092` bootstrap; no extra environment variable is needed.
+
+### Scope and limitations
+
+- Only `events` are streamed; orders, products, and inventory are not.
+- Each producer run moves at most one batch (1,000 rows by default), selected by text `id` order rather than event time.
+- The Airflow services do not declare a Kafka health dependency; start the broker before triggering the DAG.
+- The topic is auto-created by the broker; the Compose file does not declare partitions or retention explicitly.
+- `silver.events_stream` is not part of the Gold model, dbt views, Power BI report, or ML notebook.
+- There are no automated tests for the producer or consumer, and `kafka-python-ng` is not in `pyproject.toml`.
 
 ---
 
@@ -465,7 +608,7 @@ The dbt project lives in `depi_dbt/depi_analytics_new`. All ten models are mater
 | `vw_monthly_sales` | Revenue, profit, margin, AOV, and orders by month | `gold.fact_sales`, `gold.dim_date` |
 | `vw_orders` | Order-level view with ship/deliver lead times and returns | `gold.fact_sales`, `gold.dim_user`, `gold.dim_date` |
 | `vw_customer_activity` | First/last order, recency, and active flag per customer | `gold.fact_sales`, `gold.dim_user`, `gold.dim_date` |
-| `vw_customer_segments` | New / Returning / Loyal / Churned segmentation | `ref('vw_customer_activity')`, `gold.dim_user` |
+| `vw_customer_segments` | New / Returning / Loyal / Churned segmentation | `ref('vw_customer_activity')`, `gold.fact_sales`, `gold.dim_user` |
 | `vw_age_group_revenue` | Revenue share by age group | `ref('vw_customer_segments')`, `ref('vw_orders')` |
 | `vw_category_performance` | Revenue, margin, and return rate by category | `gold.fact_sales`, `gold.dim_product` |
 | `vw_product_performance` | Product-level revenue, profit, and returns | `gold.fact_sales`, `gold.dim_product` |
@@ -479,7 +622,7 @@ Most models reference `gold.*` directly. Only `vw_customer_segments` and `vw_age
 
 ### Important semantic note
 
-The dbt marts aggregate **all** `gold.fact_sales` rows. They do not filter `Cancelled` or `Returned` statuses. Power BI applies its own Revenue measure filter (`NOT status IN ("Cancelled", "Returned")`). If you compare a dbt revenue total to a Power BI card, expect the difference to come from that status policy.
+The dbt marts aggregate **all** `gold.fact_sales` rows. They do not filter `Cancelled` or `Returned` statuses. Power BI applies its own Revenue measure filter (`NOT order_items[status] IN { "Cancelled", "Returned" }`). If you compare a dbt revenue total to a Power BI card, expect the difference to come from that status policy.
 
 ### Running dbt
 
@@ -523,18 +666,18 @@ The report is shipped as **`powerbi/customer_churn_depi.pbit`**, a Power BI temp
 - **8 cleaned Parquet tables**: `events`, `distribution_centers`, `inventory_items`, `customer_activity`, `order_items`, `orders`, `products`, `users`.
 - **Date table**: 1 January 2019 – 31 December 2022, with year, month, quarter, and year-month columns.
 - **Key Measures table**: **19 DAX measures**, including Revenue, Orders, AOV, Profit, Margin %, Churn Rate, Repeat Customer Rate, Never-Ordered %, Sessions, Conversion Rate, and delivery-day measures.
-- **Relationships**: `order_items` is the sales fact; `orders`, `users`, `products`, `inventory_items`, and `distribution_centers` form the surrounding model. The `inventory_items → products` relationship is inactive to avoid two paths; `users → Date` is inactive and switched on with `USERELATIONSHIP` when needed.
+- **Relationships**: `order_items` is the sales fact; `orders`, `users`, `products`, `inventory_items`, and `distribution_centers` form the surrounding model. The `inventory_items → products` relationship is inactive to avoid two paths; `users → Date` (signup date) is also inactive, and no committed measure activates it with `USERELATIONSHIP`.
 
 ### Verified headline metrics
 
 | Metric | Value |
 |:--|:--|
-| Total orders | **124,923** |
+| Orders in the cleaned snapshot | **124,923** |
 | Buyers with at least one order | **79,894** |
 | Churn rate (last order > 90 days before 8 June 2022) | **66.27%** |
 | Repeat customer rate (2+ orders) | **37.5%** |
 | Registered users who never ordered | **20.11%** |
-| At-risk customers (last order 31–90 days ago) | **13,526** |
+| At-risk customers (last order 31–90 days ago) | **13,639** |
 | Website conversion rate (sessions with a purchase) | **26.57%** |
 | Average delivery time (date difference) | **3.9 days** (0–8) |
 
@@ -546,7 +689,7 @@ The report is shipped as **`powerbi/customer_churn_depi.pbit`**, a Power BI temp
 4. In **Transform data → Data source settings**, replace the template’s hard-coded Windows folder with your local `cleaned_data` folder.
 5. Refresh the report.
 
-> The repository contains a **template**, not a `.pbix` with embedded data. The accompanying documentation refers to a `.pbix`; the committed file is `customer_churn_depi.pbit`. The report reads the cleaned Parquet exports (the same files loaded into Silver), not the Gold schema. There are no committed dashboard screenshots; the image above is a structure map, not a screenshot.
+> The repository contains a **template**, not a `.pbix` with embedded data. The accompanying documentation refers to a `.pbix`; the committed file is `customer_churn_depi.pbit`. The report reads the cleaned Parquet exports used by the Silver load, plus `customer_activity.parquet` for the churn page; it does not query the Gold schema. There are no committed dashboard screenshots; the image above is a structure map, not a screenshot.
 
 ---
 
@@ -557,9 +700,9 @@ The report is shipped as **`powerbi/customer_churn_depi.pbit`**, a Power BI temp
 depi-project/
 │
 ├── airflow/                         # Optional orchestration stack
-│   ├── dags/depi_etl_dag.py         # 7 notebooks -> check -> Silver
-│   ├── docker-compose.yaml          # Airflow 2.10.5, LocalExecutor
-│   ├── Dockerfile                   # Pinned notebook dependencies
+│   ├── dags/depi_etl_dag.py         # 7 notebooks -> check -> Silver -> Kafka
+│   ├── docker-compose.yaml          # Airflow 2.10.5 + Kafka 3.9.0
+│   ├── Dockerfile                   # Pinned notebook + Kafka client deps
 │   └── config/, plugins/, logs/
 │
 ├── depi_dbt/depi_analytics_new/     # dbt project
@@ -598,15 +741,20 @@ depi-project/
 ├── src/depi_project/
 │   ├── cleaning/check.py            # Validation helpers
 │   ├── dbconnection/connection.py   # Cached SQLAlchemy engine
-│   └── etl/
-│       ├── bronze/loader.py         # Schema-qualified reader
-│       └── silver/load_script.py    # Incremental Parquet -> Silver
+│   ├── etl/
+│   │   ├── bronze/loader.py         # Schema-qualified reader
+│   │   └── silver/load_script.py    # Incremental Parquet -> Silver
+│   └── streaming/
+│       ├── common.py                # Topic, bootstrap, batch size, DDL
+│       ├── producer.py              # silver.events -> thelook.events
+│       └── consumer.py              # thelook.events -> silver.events_stream
 │
 ├── tests/                           # 60 pytest tests
 ├── validation/
 │   ├── 01_schema_validation.ipynb
 │   └── reports/                     # 4 committed CSV audit reports
 │
+├── .github/workflows/ci.yml         # pytest + dbt parse + DAG import check
 ├── cleaned_data/                    # Generated Parquet (gitignored)
 ├── .env.example
 ├── pyproject.toml
@@ -626,9 +774,10 @@ depi-project/
 | **Python 3.13+** | Declared in `pyproject.toml` |
 | **[uv](https://docs.astral.sh/uv/)** | Installs the project and locked dependencies |
 | **PostgreSQL** | Must contain the `bronze` schema; hosts Silver and Gold |
-| **Jupyter** | Runs the cleaning and validation notebooks (installed via the project) |
+| **JupyterLab** | Runs the cleaning and validation notebooks; not a declared project dependency, install as shown below |
 | **dbt-postgres** *(optional)* | Builds the ten analytics views |
-| **Docker + Compose** *(optional)* | Runs the Airflow stack |
+| **Docker + Compose** *(optional)* | Runs the Airflow stack and the Kafka broker |
+| **kafka-python-ng** *(optional)* | Runs the producer/consumer outside the Airflow image |
 | **Power BI Desktop** *(optional, Windows)* | Opens and refreshes the `.pbit` report |
 
 ### 1 · Clone and install
@@ -638,10 +787,14 @@ git clone https://github.com/amretman77/depi-project.git
 cd depi-project
 
 uv sync
+uv pip install jupyterlab ipykernel
+uv run python -m ipykernel install --user --name depi --display-name "Python (depi)"
 mkdir -p cleaned_data
 ```
 
 `cleaned_data/` is gitignored, so a fresh clone does not contain it. The notebooks and Power BI refresh expect the directory to exist.
+
+> JupyterLab is not declared in `pyproject.toml`, so `uv sync` does not install it. The two install commands above add it to the project environment and register a `Python (depi)` kernel; select that kernel in JupyterLab. Re-run them if you recreate the environment.
 
 ### 2 · Configure the database connection
 
@@ -684,7 +837,8 @@ psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
 ### 4 · Optional services
 
 - **dbt**: install `dbt-postgres` and copy `docs/dbt-profiles.example.yml` to `~/.dbt/profiles.yml`.
-- **Airflow**: copy `docs/airflow-compose.override.example.yml` to `airflow/docker-compose.override.yaml`.
+- **Airflow + Kafka**: copy `docs/airflow-compose.override.example.yml` to `airflow/docker-compose.override.yaml`. The Compose stack includes both the Airflow services and a single-node Kafka broker.
+- **Streaming client**: `uv pip install kafka-python-ng` for local producer/consumer runs. The Airflow image already includes it.
 - **Power BI**: no installation in the repo; open the `.pbit` in Power BI Desktop.
 
 ---
@@ -704,6 +858,16 @@ psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
 
 `.env` is ignored by git; `.env.example` contains placeholders only. No credentials, tokens, or private hosts are committed.
 
+### Kafka streaming (optional)
+
+| Variable | Default | Used by |
+|:--|:--|:--|
+| `KAFKA_BOOTSTRAP` | `kafka:9092` | Producer and consumer |
+| `KAFKA_TOPIC` | `thelook.events` | Producer and consumer |
+| `STREAM_BATCH_SIZE` | `1000` | Producer |
+
+The defaults target the Compose network. From the host, set `KAFKA_BOOTSTRAP=localhost:9094`. These variables are read directly by `streaming/common.py` and are not listed in `.env.example`.
+
 ### dbt
 
 The dbt profile is separate from `.env`. The example profile reads `DB_*` through `env_var()` and sets `schema: gold`:
@@ -714,7 +878,7 @@ set -a && source .env && set +a
 
 ### Airflow
 
-The base compose file sets `DB_HOST=host.docker.internal` so containers can reach a PostgreSQL instance on the Docker host. The override example forwards the remaining `DB_*` variables from the root `.env` via `env_file`.
+The base compose file sets `DB_HOST=host.docker.internal` so containers can reach a PostgreSQL instance on the Docker host. The override example forwards the remaining `DB_*` variables from the root `.env` via `env_file`. Kafka settings use the Compose defaults (`kafka:9092`, `thelook.events`, batch size 1,000) and need no override.
 
 ### Power BI
 
@@ -761,7 +925,29 @@ uv run python -m depi_project.etl.silver.load_script
 
 The loader creates the `silver` schema, reads each Parquet file, deduplicates by primary key, filters rows after `MAX(pk)`, and appends in 10,000-row chunks. Re-running it against the same Parquet snapshot is safe.
 
-#### Step 4 · Build the Gold galaxy schema
+> A missing Parquet file is skipped with a console message, not an exception. In the Airflow path, `check_parquet_files` is what turns a missing or empty output into a failure.
+
+#### Step 4 · Stream events through Kafka (optional)
+
+The producer needs a running broker and the local client:
+
+```bash
+cd airflow
+docker compose up -d kafka
+cd ..
+
+uv pip install kafka-python-ng
+export KAFKA_BOOTSTRAP=localhost:9094
+
+uv run python -m depi_project.streaming.producer
+uv run python -m depi_project.streaming.consumer
+```
+
+Each pair of runs moves one batch of up to 1,000 new events into `silver.events_stream`. This step is independent of Gold; skip it if you only need the warehouse.
+
+> The Airflow image already includes `kafka-python-ng` and uses `kafka:9092`. The install and export above are only for running the modules from the host.
+
+#### Step 5 · Build the Gold galaxy schema
 
 ```bash
 set -a && source .env && set +a
@@ -771,7 +957,7 @@ psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
 
 > This drops and recreates `gold`. It is a full rebuild, not an incremental merge. The script ends with sanity-check queries comparing row counts to expected values.
 
-#### Step 5 · Build the dbt views (optional)
+#### Step 6 · Build the dbt views (optional)
 
 ```bash
 set -a && source .env && set +a
@@ -780,14 +966,14 @@ dbt debug
 dbt run
 ```
 
-#### Step 6 · Verify
+#### Step 7 · Verify
 
 ```bash
 uv run pytest tests/ -v
 # 60 passed
 ```
 
-#### Step 7 · Serve
+#### Step 8 · Serve
 
 - Open `powerbi/customer_churn_depi.pbit`, update the Parquet folder, and refresh.
 - Run `notebooks/customer_churn_prediction.ipynb` for the churn benchmark.
@@ -800,7 +986,31 @@ cd airflow
 docker compose up -d --build
 ```
 
-Open **http://localhost:8080**, unpause `depi_notebooks_to_silver`, and trigger a run. The DAG executes the seven cleaning notebooks, checks the Parquet outputs, and loads Silver. It does not run validation, Gold, dbt, Power BI, or ML.
+Open **http://localhost:8080**, unpause `depi_notebooks_to_silver`, and trigger a run. The DAG executes the seven cleaning notebooks, checks the Parquet outputs, loads Silver, and runs the Kafka send/read pair. It does not run validation, Gold, dbt, Power BI, or ML.
+
+> `docker compose up -d --build` starts the Kafka service as well. The DAG uses `kafka:9092`; no host port is required inside the stack.
+
+### Monitoring, logs, stopping, and troubleshooting
+
+```bash
+# Check container health and inspect service logs (from airflow/)
+cd airflow
+docker compose ps
+docker compose logs -f airflow-scheduler airflow-webserver
+docker compose logs -f kafka
+
+# Stop containers while preserving metadata and Kafka volumes
+docker compose down
+
+# Stop containers and remove named volumes (resets Airflow DB and Kafka topic data)
+docker compose down -v
+```
+
+- **Execution artifacts**: Airflow task logs are written under `airflow/logs/`, and Papermill saves executed per-run notebooks under `notebooks/runs/{ds}/`.
+- **Container cannot connect to host PostgreSQL**: confirm PostgreSQL on the host is listening on the Docker bridge address (`listen_addresses` and `pg_hba.conf`) and that `airflow/docker-compose.override.yaml` is copied from `docs/airflow-compose.override.example.yml`.
+- **Linux volume permission errors in Airflow**: set `AIRFLOW_UID=$(id -u)` in `airflow/.env` before starting the stack.
+- **Host Kafka commands fail to connect or import `kafka`**: install `kafka-python-ng` locally (`uv pip install kafka-python-ng`) and export `KAFKA_BOOTSTRAP=localhost:9094` (use `kafka:9092` only inside the Compose network).
+- **`dbt debug` / `dbt run` fails on credentials**: confirm `~/.dbt/profiles.yml` was copied from `docs/dbt-profiles.example.yml` and `.env` is exported (`set -a && source .env && set +a`).
 
 ### Execution checklist
 
@@ -810,6 +1020,7 @@ Open **http://localhost:8080**, unpause `depi_notebooks_to_silver`, and trigger 
 | Cleaning | 7 Parquet files in `cleaned_data/` |
 | Validation | 4 CSV reports in `validation/reports/` |
 | Silver | 7 tables; `silver.events` = 2,420,738 rows |
+| Stream | `silver.events_stream` gains up to 1,000 rows per run |
 | Gold | 3 facts + 6 dimensions + `vw_customer_activity` |
 | dbt | 10 views in the target schema |
 | Tests | 60 passed |
@@ -836,6 +1047,18 @@ uv run pytest tests/ -v
 
 The Silver-loader tests use mocks and temporary Parquet files; **no live database is required**.
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` or `test-actions`, on pull requests, and on manual dispatch. It uses three independent jobs:
+
+| Job | What it verifies |
+|:--|:--|
+| **Python tests** | `uv sync --locked --dev`, then `uv run pytest tests -v` |
+| **dbt parse** | Installs `dbt-postgres`, loads the example profile, and parses the ten models without a database |
+| **Airflow DAG check** | Builds the Airflow image, migrates the metadata database, and asserts the DAG loads without import errors |
+
+The workflow never connects to the warehouse, Power BI, or Kafka. It also does not run the notebooks or the producer/consumer.
+
 ### Validation reports
 
 <p align="center">
@@ -857,7 +1080,7 @@ The churn notebook does more than train models:
 
 - Asserts the extracted schema and one-row-per-customer grain.
 - Cross-checks every aggregate against an independent item-grain query.
-- Confirms the target matches `gold.vw_customer_activity` for every customer.
+- Confirms the target matches `gold.vw_customer_activity` for every extracted customer.
 - Rejects near-deterministic leakage (`max |corr(feature, target)| < 0.95`).
 - Uses IQR detection but caps at the 1st/99th percentiles rather than deleting customers.
 - Runs stratified 80/20 holdout plus 5-fold cross-validation.
@@ -871,6 +1094,7 @@ The churn notebook does more than train models:
 - The date-order checks in the orders notebooks print counts; they do not fail the run.
 - Power BI measures are documented but not automatically tested.
 - The Airflow DAG is not covered by an end-to-end test.
+- The Kafka producer and consumer have no unit or integration tests; CI only checks that the DAG imports.
 
 ---
 
@@ -984,11 +1208,18 @@ ORDER BY sold_pct DESC;
 
 ### Business results
 
+| Gold sales snapshot (excluding Cancelled and Returned) | Value |
+|:--|------:|
+| Revenue | **$8,067,638.52** |
+| Profit | **$4,185,710.91** |
+| Margin | **51.88%** |
+| Average order value | **$86.17** |
+
 | Finding | Evidence |
 |:--|:--|
 | **Retention is the dominant problem.** About two in three buyers have not ordered in the 90 days before the snapshot. | Power BI churn measure: 66.27% |
-| **There is a recoverable segment.** 13,526 buyers last ordered 31–90 days ago and can still be targeted before they churn. | Power BI at-risk measure |
-| **Most registered users never buy.** One in five registered accounts has no order. | 20.11% never-ordered measure |
+| **There is a recoverable segment.** 13,639 buyers last ordered 31–90 days ago and can still be targeted before they churn. | Power BI at-risk measure |
+| **A fifth of registered users never buy.** 20.11% of registered accounts have no order. | 20.11% never-ordered measure |
 | **Repeat purchasing is limited.** Roughly 37.5% of buyers have two or more orders. | Power BI repeat measure |
 | **The funnel is wide at the top.** 680,952 sessions and 180,952 purchasing sessions produce a 26.57% session-level conversion rate. | Events snapshot + Power BI measure |
 | **Delivery is not the bottleneck.** Delivered orders take about 3.9 days on average (0–8 days). | Power BI delivery measures |
@@ -1024,7 +1255,23 @@ The committed benchmark compares four classifiers on customer-level features bui
 
 ### Scope and caveats
 
-These are descriptive results from a fixed snapshot, not causal claims. There is no real-time ingestion, no SLA, no production scheduler for Gold/dbt/BI, and no model monitoring. The ML result should be treated as a benchmark, not a deployed decision system.
+These are descriptive results from a fixed snapshot, not causal claims. There is no real-time ingestion — the Kafka branch is a bounded batch — no SLA, no production scheduler for Gold/dbt/BI, and no model monitoring. The ML result should be treated as a benchmark, not a deployed decision system.
+
+---
+
+<a id="learning-outcomes"></a>
+## 🎯 Learning Outcomes
+
+| Engineering discipline | Concrete practice demonstrated in this repository |
+|:--|:--|
+| **Medallion Data Engineering** | Separating raw `bronze`, typed/deduplicated `silver`, and dimensional `gold` contracts with Parquet (`cleaned_data/*.parquet`) as a replayable hand-off |
+| **Incremental ETL & Idempotency** | High-water-mark filtering (`MAX(pk)`), primary-key deduplication (`keep="last"`), and 10,000-row transactional batch inserts in `src/depi_project/etl/silver/load_script.py` |
+| **Dimensional Modeling** | Designing a three-fact, six-conformed-dimension galaxy schema with surrogate keys, degenerate dimensions, unknown members (`-1`), and `YYYYMMDD` integer date keys in `sql/gold/galaxy_schema_etl.sql` |
+| **Analytics Engineering** | Publishing ten business-facing SQL views and `ref()` lineage in `depi_dbt/depi_analytics_new/`, while explicitly documenting revenue-status semantics against BI |
+| **Workflow Orchestration** | Orchestrating parallel Papermill notebook runs, a fail-fast Parquet gate, Silver loading, and Kafka tasks with `LocalExecutor` in `airflow/dags/depi_etl_dag.py` |
+| **Event Streaming** | Implementing a Kafka 3.9.0 KRaft producer/consumer pair (`src/depi_project/streaming/`) with primary-key deduplication and offset commits ordered after PostgreSQL writes |
+| **Leakage-Safe ML Benchmarking** | Enforcing a strict `2021-06-08` temporal feature cutoff, independent SQL feature cross-checks, 5-fold CV, and out-of-fold threshold tuning in `notebooks/customer_churn_prediction.ipynb` |
+| **Automated Testing, Docker & CI/CD** | Writing 60 fast mocked unit tests (`tests/`), containerizing Airflow + Kafka (`airflow/docker-compose.yaml`), and gating pushes via `.github/workflows/ci.yml` |
 
 ---
 
@@ -1035,8 +1282,11 @@ These are descriptive results from a fixed snapshot, not causal claims. There is
 |:--|:--|:--|
 | **High** | Extend the Airflow DAG to validation, Gold, dbt, and a BI refresh | The orchestration boundary is currently the biggest operational gap |
 | **High** | Add dbt tests, `sources.yml`, and exposures | Make the analytics layer self-verifying and lineage-aware |
-| **High** | Add CI for pytest, SQL linting, and dbt parse | Catch regressions before merge |
+| **High** | Extend CI with SQL linting and a dbt build against an ephemeral PostgreSQL instance | CI currently parses dbt but does not execute the models |
+| **Medium** | Promote the Kafka bridge from a bounded batch to a continuous consumer, and publish `events_stream` to Gold | Turn the streaming demo into an operational event path |
+| **Medium** | Add producer/consumer tests and declare `kafka-python-ng` in `pyproject.toml` | Close the streaming dependency and test gap |
 | **Medium** | Replace the full Gold rebuild with merge/upsert facts | Reduce runtime and enable incremental refreshes |
+| **Medium** | Replace the text-based `MAX(pk)` / `MAX(id)` watermarks with numeric sequences or ingestion timestamps | Make Silver loads and Kafka batches safe for non-monotonic or UUID keys |
 | **Medium** | Convert cleaning notebooks to parameterized scripts | Make the pipeline fully headless and testable end to end |
 | **Medium** | Add an integration test against a disposable PostgreSQL instance | Cover the loader and Gold SQL, not just mocked units |
 | **Medium** | Parameterize the Power BI Parquet path and commit a `.pbix` + screenshot | Improve reproducibility and portfolio presentation |
@@ -1052,9 +1302,9 @@ These are descriptive results from a fixed snapshot, not causal claims. There is
 
 | Contributor | Contribution |
 |:--|:--|
-| **Amr Etman** — [@amretman77](https://github.com/amretman77) | Pipeline, Silver loader, Gold galaxy schema, dbt models, ML notebook, tests, documentation |
+| **Amr Etman** — [@amretman77](https://github.com/amretman77) | Pipeline, Silver loader, Kafka producer/consumer, Gold galaxy schema, dbt models, ML notebook, tests, CI, documentation |
 | **Mennatullah Saad** | Power BI report and report documentation |
-| **Ziad Khaled** | GUI work and ML model improvements |
+| **Ziad Khaled** | GUI prototype (`gui_test` branch) and ML model improvements |
 
 Built as part of the **Digital Egypt Pioneers Initiative (DEPI)** — Data Engineering Track.
 
@@ -1073,6 +1323,6 @@ Built as part of the **Digital Egypt Pioneers Initiative (DEPI)** — Data Engin
 
 **If this project is useful as a reference, a star is appreciated.**
 
-<sub>Python · PostgreSQL · Parquet · Airflow · dbt · Power BI · scikit-learn</sub>
+<sub>Python · PostgreSQL · Parquet · Airflow · Kafka · dbt · Power BI · scikit-learn</sub>
 
 </div>
