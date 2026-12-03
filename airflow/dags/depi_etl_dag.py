@@ -47,6 +47,16 @@ def load_silver():
     main()
 
 
+def send_to_kafka():
+    from depi_project.streaming.producer import main
+    main()
+
+
+def read_from_kafka():
+    from depi_project.streaming.consumer import main
+    main()
+
+
 with DAG(
     dag_id="depi_notebooks_to_silver",
     start_date=pendulum.datetime(2026, 11, 1, tz="Africa/Cairo"),
@@ -73,4 +83,7 @@ with DAG(
     check = PythonOperator(task_id="check_parquet_files", python_callable=check_parquet)
     load = PythonOperator(task_id="load_silver", python_callable=load_silver)
 
-    notebook_tasks >> check >> load
+    kafka_send = PythonOperator(task_id="send_to_kafka", python_callable=send_to_kafka)
+    kafka_read = PythonOperator(task_id="read_from_kafka", python_callable=read_from_kafka)
+
+    notebook_tasks >> check >> load >> kafka_send >> kafka_read
