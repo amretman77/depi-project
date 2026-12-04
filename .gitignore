@@ -49,3 +49,7 @@ htmlcov/
 cleaned_data/
 airflow/logs/
 notebooks/runs/
+
+models/
+mlruns/
+mlartifacts/
