@@ -76,9 +76,9 @@
 |:--|:--|
 | **Source** | 7 operational tables in PostgreSQL `bronze` |
 | **Cleaned data** | **3,343,644 rows** across 7 Parquet files (~187 MB) |
-| **Silver** | 7 typed, deduplicated tables; incremental append by `MAX(primary key)`; plus an `events_stream` replay copy |
-| **Streaming** | Kafka 3.9.0 topic `thelook.events`; producer publishes up to **1,000 new `silver.events` rows per run**; consumer appends unseen ids to `silver.events_stream` |
-| **Gold** | **3 fact tables + 6 conformed dimensions + 1 analytics view** |
+| **Silver** | 7 typed, deduplicated tables; incremental append by `MAX(primary key)` |
+| **Streaming** | Kafka 3.9.0 topic `thelook.events`; producer publishes up to **1,000 new `silver.events` rows per run**; consumer aggregates them into `gold.fact_stream_events_hourly` |
+| **Gold** | **3 fact tables + 6 conformed dimensions + 1 analytics view + 1 stream aggregate** |
 | **Analytics** | **10 dbt models**, all materialized as views |
 | **BI** | **3-page Power BI template**, 28 visuals, 19 DAX measures |
 | **ML** | 4-model churn benchmark; best committed ROC-AUC **0.585** |
@@ -86,14 +86,14 @@
 | **Quality** | **60 pytest tests**; 7/7 primary-key and 9/9 foreign-key checks pass |
 | **Stack** | Python 3.13 · PostgreSQL · Parquet · Airflow · Kafka · dbt · Power BI · scikit-learn |
 
-<sub>Counts come from the local Parquet snapshot, the validation CSV reports, the dbt project, the Power BI template, and the test suite. “3.34M” refers to the seven cleaned source tables; the Gold view adds 79,894 derived customer-activity rows. Kafka moves a bounded batch, so the stream table has no fixed expected row count.</sub>
+<sub>Counts come from the local Parquet snapshot, the validation CSV reports, the dbt project, the Power BI template, and the test suite. “3.34M” refers to the seven cleaned source tables; the Gold view adds 79,894 derived customer-activity rows. Kafka moves a bounded batch, so the stream aggregate has no fixed expected row count.</sub>
 
 ---
 
 <a id="project-overview"></a>
 ## 🧭 Project Overview
 
-This is an end-to-end **e-commerce analytics warehouse** built for the Digital Egypt Pioneers Initiative (DEPI). Raw operational data is extracted from PostgreSQL, cleaned and validated in notebooks, exported to Parquet, loaded incrementally into a Silver schema, and modeled into a Gold galaxy schema. A bounded Kafka branch replays new website events from Silver into a separate stream table, while dbt, Power BI, and a churn-prediction notebook serve analytics and machine learning.
+This is an end-to-end **e-commerce analytics warehouse** built for the Digital Egypt Pioneers Initiative (DEPI). Raw operational data is extracted from PostgreSQL, cleaned and validated in notebooks, exported to Parquet, loaded incrementally into a Silver schema, and modeled into a Gold galaxy schema. A bounded Kafka branch replays new website events from Silver and aggregates them into an hourly Gold table, while dbt, Power BI, and a churn-prediction notebook serve analytics and machine learning.
 
 The design goal is not “move data from A to B.” It is to make every downstream number **traceable to a defined layer, a known grain, and a repeatable command**.
 
@@ -103,8 +103,8 @@ The design goal is not “move data from A to B.” It is to make every downstre
 - **Cleaning** in seven notebooks that profile, type-cast, normalize, and export Parquet.
 - **Validation** in a dedicated notebook that writes schema, primary-key, foreign-key, and missing-value reports.
 - **Incremental Silver loading** with per-table transactions, primary-key deduplication, and high-water-mark filtering.
-- **Kafka event streaming** from `silver.events` into `silver.events_stream`, orchestrated as a producer → topic → consumer chain.
-- **Dimensional modeling** in SQL: three facts, six conformed dimensions, unknown members, and an activity view.
+- **Kafka event streaming** from `silver.events` into `gold.fact_stream_events_hourly`, orchestrated as a producer → topic → consumer chain.
+- **Dimensional modeling** in SQL: three core facts, six conformed dimensions, unknown members, an activity view, and a stream aggregate.
 - **Analytics engineering** with ten dbt views over the Gold schema.
 - **Business intelligence** through a documented three-page Power BI template.
 - **Machine learning** on warehouse features with an explicit leakage cutoff and model comparison.
@@ -116,7 +116,7 @@ The design goal is not “move data from A to B.” It is to make every downstre
 - There is **no Bronze ingestion script** and no raw data in the repository.
 - The validation notebook **reports** issues; it does not fail the pipeline. Quality gates are on the roadmap.
 - The Airflow DAG does **not** yet run validation, the Gold rebuild, dbt, Power BI refresh, or ML.
-- The Kafka path is a **bounded batch bridge**, not a continuous streaming service: one run moves at most 1,000 rows, only `events` are streamed, and `silver.events_stream` is not consumed by Gold, dbt, or Power BI.
+- The Kafka path is a **bounded batch bridge**, not a continuous streaming service: one run moves at most 1,000 rows, only `events` are streamed, and the hourly aggregate is not consumed by dbt, Power BI, or ML.
 - The streaming client `kafka-python-ng` is installed in the Airflow image but is **not declared in `pyproject.toml`**, so local streaming runs need an explicit install.
 - The Power BI artifact is a **`.pbit` template**, not a `.pbix` with embedded data or a screenshot.
 - dbt has **no tests, sources, or snapshots** in the current project.
@@ -172,7 +172,7 @@ This project creates a **single modeled warehouse** where:
 - **Medallion architecture with real boundaries** — raw Bronze, typed Silver, modeled Gold; each layer has a different storage and contract.
 - **Reusable cleaning library** — `src/depi_project/cleaning/check.py` provides dataframe guards, type selectors, null/duplicate profiling, and numeric/categorical validity checks.
 - **Incremental Silver loading** — each table has a natural key; the loader reads `MAX(key)`, filters newer rows, deduplicates, sorts, and appends in 10,000-row chunks inside a transaction.
-- **Bounded Kafka event stream** — `silver.events` → `thelook.events` → `silver.events_stream`, moving at most 1,000 rows per run with id-based deduplication and an offset commit only after the database write.
+- **Bounded Kafka event stream** — `silver.events` → `thelook.events` → `gold.fact_stream_events_hourly`, moving at most 1,000 rows per run with cursor tracking in `stream.state` and an offset commit only after the database write.
 - **Galaxy schema, not a single wide table** — sales, inventory, and events have different grains and share six conformed dimensions.
 - **Unknown-member handling** — `dim_date`, `dim_location`, `dim_user`, and `dim_product` include deliberate unknown rows so facts never break on missing references.
 - **Validation as an artifact** — four CSV reports capture schema, primary-key, foreign-key, and missing-value evidence.
@@ -195,7 +195,7 @@ This project creates a **single modeled warehouse** where:
 | **Data processing** | pandas 3.1 · NumPy | Cleaning, profiling, feature engineering |
 | **Storage format** | Apache Parquet · PyArrow 26 | Columnar hand-off between notebooks and the loader |
 | **Orchestration** | Apache Airflow 2.10.5 · LocalExecutor · Papermill | Headless notebook execution, Silver loading, and the Kafka send/read pair |
-| **Event streaming** | Apache Kafka 3.9.0 · kafka-python-ng | Bounded `silver.events` → `thelook.events` → `silver.events_stream` bridge |
+| **Event streaming** | Apache Kafka 3.9.0 · kafka-python-ng | Bounded `silver.events` → `thelook.events` → `gold.fact_stream_events_hourly` bridge |
 | **Transformations** | SQL + dbt Core 1.12.7 · dbt-postgres | Galaxy schema and ten analytics views |
 | **BI** | Power BI Desktop · DAX | Three-page report template |
 | **ML** | scikit-learn 1.9 · XGBoost 3.4 | Churn benchmark and diagnostics |
@@ -224,8 +224,8 @@ This project creates a **single modeled warehouse** where:
 | **Cleaning notebooks** | Profile, cast, normalize, and export each table | `notebooks/*.ipynb`, `cleaned_data/*.parquet` |
 | **Validation** | Audit schema, keys, relationships, and nulls | `validation/01_schema_validation.ipynb`, `validation/reports/*.csv` |
 | **Silver loader** | Incrementally append new rows with deduplication | `src/depi_project/etl/silver/load_script.py` |
-| **Kafka stream** | Move a bounded batch of new events from Silver through a topic and back into a stream table | `src/depi_project/streaming/` |
-| **Gold SQL** | Build dimensions, facts, and the activity view | `sql/gold/galaxy_schema_etl.sql` |
+| **Kafka stream** | Move a bounded batch of new events from Silver through a topic and aggregate them into an hourly Gold table | `src/depi_project/streaming/` |
+| **Gold SQL** | Build dimensions, facts, the activity view, and the stream aggregate | `sql/gold/galaxy_schema_etl.sql` |
 | **dbt project** | Publish ten business-facing views | `depi_dbt/depi_analytics_new/models/*.sql` |
 | **Power BI** | Three-page analytical report | `powerbi/customer_churn_depi.pbit` |
 | **ML notebook** | Churn feature extraction, training, evaluation | `notebooks/customer_churn_prediction.ipynb` |
@@ -236,7 +236,7 @@ This project creates a **single modeled warehouse** where:
 The diagram highlights two important distinctions:
 
 1. **Airflow orchestrates cleaning, Silver loading, and the bounded Kafka branch.** The Gold rebuild, dbt run, Power BI refresh, and ML training remain explicit downstream steps — documented and reproducible, but not DAG tasks.
-2. **Streaming is a branch, not a layer.** The producer reads `silver.events`, publishes to Kafka, and the consumer appends to `silver.events_stream`. Gold and every serving consumer still read the original `silver.events` path.
+2. **Streaming is a branch, not a layer.** The producer reads `silver.events`, publishes to Kafka, and the consumer aggregates events into `gold.fact_stream_events_hourly`. Gold and every serving consumer still read the original `silver.events` path.
 
 ---
 
@@ -253,8 +253,8 @@ flowchart LR
     U --> H
     C --> E["Silver loader<br/>MAX(pk) append"]
     E --> K["Kafka topic<br/>thelook.events"]
-    K --> L["silver.events_stream<br/>≤1,000 rows per run"]
-    E --> F["Gold galaxy<br/>3 facts · 6 dims · 1 view"]
+    K --> L["gold.fact_stream_events_hourly<br/>hourly aggregate"]
+    E --> F["Gold galaxy<br/>3 facts · 6 dims · 1 view · 1 stream agg"]
     F --> G["10 dbt<br/>views"]
     F --> I["ML notebook<br/>4 churn models"]
 ```
@@ -267,8 +267,8 @@ flowchart LR
 | 2 | **Clean** | Raw DataFrames | `cleaned_data/*.parquet` | Seven notebooks in `notebooks/` |
 | 3 | **Validate** | Cleaned Parquet | `validation/reports/*.csv` | `validation/01_schema_validation.ipynb` |
 | 4 | **Load Silver** | Parquet files | Typed, deduplicated `silver` tables | `python -m depi_project.etl.silver.load_script` |
-| 5 | **Stream events** | `silver.events` | New rows in `silver.events_stream` | `depi_project.streaming.producer` → Kafka → `consumer` |
-| 6 | **Model Gold** | `silver` tables | 3 facts, 6 dimensions, 1 view | `sql/gold/galaxy_schema_etl.sql` |
+| 5 | **Stream events** | `silver.events` | Hourly rows in `gold.fact_stream_events_hourly` | `depi_project.streaming.producer` → Kafka → `consumer` |
+| 6 | **Model Gold** | `silver` tables | 3 facts, 6 dimensions, 1 view, 1 stream aggregate | `sql/gold/galaxy_schema_etl.sql` |
 | 7 | **Publish marts** | `gold` tables | 10 dbt views | `dbt run` |
 | 8 | **Serve** | Gold + Parquet | BI pages, churn benchmark | Power BI template, ML notebook |
 
@@ -277,7 +277,7 @@ flowchart LR
 | Object | Expected rows | Verified in |
 |:--|------:|:--|
 | `silver.events` | 2,420,738 | live warehouse |
-| `silver.events_stream` | up to +1,000 per producer run (batch cap) | Airflow task logs |
+| `gold.fact_stream_events_hourly` | one row per date / hour / event profile | Airflow task logs |
 | `gold.fact_events` | 2,420,738 | SQL sanity check |
 | `gold.fact_inventory` | 487,901 | SQL sanity check |
 | `gold.fact_sales` | 180,952 | SQL sanity check |
@@ -325,7 +325,7 @@ The validation report documents five columns with missing values. They are not a
 - `orders.delivered_at` is **65.10% null** and `orders.shipped_at` is **34.96% null** — the order is still in an earlier lifecycle state.
 - `inventory_items.sold_at` is **62.91% null** — the unit has not been sold; `is_sold = 0` captures that.
 
-> **Additional DDL.** `sql/silver/create/schema.sql` also defines `customer_reviews` and a legacy `customer_activity` table. Neither is loaded by the current Python loader, and neither exists in the live Silver schema. Customer activity is computed in Gold as `gold.vw_customer_activity`. Separately, the streaming producer and consumer create `silver.events_stream` at runtime with `CREATE TABLE IF NOT EXISTS ... (LIKE silver.events INCLUDING DEFAULTS)`.
+> **Additional DDL.** `sql/silver/create/schema.sql` also defines `customer_reviews` and a legacy `customer_activity` table. Neither is loaded by the current Python loader, and neither exists in the live Silver schema. Customer activity is computed in Gold as `gold.vw_customer_activity`. Separately, the streaming modules create `stream.state` at runtime, and `sql/gold/galaxy_schema_etl.sql` creates `gold.fact_stream_events_hourly` for the Kafka consumer.
 
 ---
 
@@ -341,8 +341,9 @@ The validation report documents five columns with missing values. They are not a
 | Schema | Objects | Created by | Notes |
 |:--|:--|:--|:--|
 | `bronze` | 7 tables | External source load | Assumed prerequisite |
-| `silver` | 7 loaded tables + `events_stream` | Silver loader; streaming producer/consumer | Optional typed DDL in `sql/silver/create/schema.sql`; the stream table is created on first use |
-| `gold` | 3 facts, 6 dimensions, 1 view | `galaxy_schema_etl.sql` | Full rebuild |
+| `silver` | 7 loaded tables | Silver loader | Optional typed DDL in `sql/silver/create/schema.sql` |
+| `stream` | `state` | Streaming producer/consumer | Cursors and Kafka offsets |
+| `gold` | 3 facts, 6 dimensions, 1 view, 1 stream aggregate | `galaxy_schema_etl.sql` | Full rebuild |
 | `gold` (dbt) | 10 views | `dbt run` | Target schema configured in the dbt profile |
 
 ### Fact tables — what happened
@@ -352,6 +353,7 @@ The validation report documents five columns with missing values. They are not a
 | `gold.fact_sales` | One order item | `sale_price`, `cost`, `profit` | 180,952 |
 | `gold.fact_inventory` | One inventory unit | `cost`, `available`, `is_sold` | 487,901 |
 | `gold.fact_events` | One website event | `event_ts`, `sequence_number` | 2,420,738 |
+| `gold.fact_stream_events_hourly` | One date × hour × event profile | `event_count` | Varies (Kafka consumer) |
 
 ### Dimension tables — the who, what, where, when
 
@@ -364,9 +366,9 @@ The validation report documents five columns with missing values. They are not a
 | `gold.dim_distribution_center` | Fulfillment center | center name |
 | `gold.dim_event_profile` | Event context | event type × browser × traffic source |
 
-### The stream table
+### The stream aggregate
 
-`silver.events_stream` is a structural copy of `silver.events` (`LIKE ... INCLUDING DEFAULTS`). It is not a new warehouse layer and it is not joined into Gold. It exists to demonstrate a bounded Kafka producer/consumer path while preserving the original Silver table as the system of record for events.
+`gold.fact_stream_events_hourly` is an hourly aggregate of streamed events: one row per `(date_key, hour, event_profile_key)` with an `event_count`. It is created by `sql/gold/galaxy_schema_etl.sql` and populated by the Kafka consumer, not by the core Gold inserts. It is not joined into the core facts, dbt views, Power BI, or ML. `stream.state` stores the producer cursor (`last_created_at`, `last_id`) and the consumer offset so each run resumes where the previous one stopped. A Gold rebuild recreates this table empty but does not reset `stream.state`, so reset the consumer offset (or replay with `rebuild_consumer`) if you need to refill it.
 
 ### Modeling decisions
 
@@ -376,6 +378,7 @@ The validation report documents five columns with missing values. They are not a
 - **Unknown members where they are needed.** `dim_date`, `dim_location`, `dim_user`, and `dim_product` include `-1` rows. `dim_distribution_center` and `dim_event_profile` do not; the fact inserts use inner joins against them, so an unmatched inventory unit or event is excluded rather than keyed to a fake member.
 - **Derived profit.** `profit = sale_price − COALESCE(inventory_unit_cost, product_cost)`. The actual inventory unit cost is preferred; the product catalog cost is the fallback.
 - **One activity view.** `gold.vw_customer_activity` aggregates first/last order dates, recency, and an `is_active` flag per customer at the fixed reference date `2022-06-08`.
+- **One stream aggregate.** `gold.fact_stream_events_hourly` counts streamed events per date, hour, and event profile. It is populated by the Kafka consumer and kept outside the core facts.
 
 ### Why the date keys are integers
 
@@ -393,15 +396,15 @@ The validation report documents five columns with missing values. They are not a
 | Layer | Storage | Objects | Scale | Guarantee | Implemented by |
 |:--|:--|:--|:--|:--|:--|
 | 🥉 **Bronze** | PostgreSQL `bronze` | 7 source tables | 3,343,644 rows | Raw, untouched operational data | External prerequisite |
-| 🥈 **Silver** | PostgreSQL `silver` | 7 loaded tables + `events_stream` | 3,343,644 rows + streamed batches | Typed, deduplicated, analysis-safe; event copy is replayable | `load_script.py`, `streaming/` |
-| 🥇 **Gold** | PostgreSQL `gold` | 3 facts + 6 dims + 1 view | 3,089,591 fact rows | Conformed keys, query-ready model | `galaxy_schema_etl.sql` |
+| 🥈 **Silver** | PostgreSQL `silver` | 7 loaded tables | 3,343,644 rows | Typed, deduplicated, analysis-safe; events feed the Kafka branch | `load_script.py`, `streaming/` |
+| 🥇 **Gold** | PostgreSQL `gold` | 3 facts + 6 dims + 1 view + 1 stream aggregate | 3,089,591 fact rows | Conformed keys, query-ready model | `galaxy_schema_etl.sql` |
 | 📊 **Serving** | PostgreSQL views + BI/ML | 10 dbt views, 3 BI pages, 4 models | — | Business concepts, not raw joins | dbt, Power BI, scikit-learn |
 
 ### The layer contract
 
 1. **Bronze is immutable in this repository.** Nothing writes back to it.
 2. **Silver is the first reusable dataset.** IDs are strings, dates are timestamps, duplicates are removed by primary key, and rows are appended only after the current maximum key. The high-water mark is compared as text, so the loader assumes monotonically ordered source keys; that holds for this snapshot but is not a general watermark.
-3. **Silver also owns the stream copy.** `events_stream` is an idempotent replay target for the Kafka branch, not a replacement for `events`.
+3. **Silver also owns the stream source.** The Kafka branch reads `silver.events` and writes an hourly aggregate in Gold; it does not copy events back into Silver.
 4. **Gold is the only warehouse layer consumers should query.** It owns the dimensional model, conformed keys, and business measures.
 5. **dbt does not re-clean data.** It publishes views over `gold.*`; the warehouse remains the source of truth.
 
@@ -490,7 +493,7 @@ run_order_items ─┤                                 ▼
 run_events ─┘                              send_to_kafka ──> read_from_kafka
 ```
 
-Each notebook is executed with **Papermill** against `/opt/airflow/project/notebooks`; executed copies are written to `notebooks/runs/{ds}/`. The check task fails if any of the seven expected Parquet files is missing or empty. The load task invokes `main()` from the Silver loader. The final two tasks invoke the streaming producer and consumer: the producer publishes one batch of new `silver.events` rows, and the consumer appends unseen ids to `silver.events_stream`.
+Each notebook is executed with **Papermill** against `/opt/airflow/project/notebooks`; executed copies are written to `notebooks/runs/{ds}/`. The check task fails if any of the seven expected Parquet files is missing or empty. The load task invokes `main()` from the Silver loader. The final two tasks invoke the streaming producer and consumer: the producer publishes one batch of new `silver.events` rows, and the consumer aggregates them into `gold.fact_stream_events_hourly`. The read task requires `gold.dim_date`, `gold.dim_event_profile`, and the aggregate table to exist, so build Gold before triggering the Kafka branch.
 
 ### What the DAG does not do
 
@@ -518,12 +521,14 @@ The override forwards the root `.env` into the webserver, scheduler, and init co
 <a id="kafka-event-streaming"></a>
 ## 🔀 Kafka Event Streaming
 
-The repository includes a **bounded event-stream branch** built on Apache Kafka. It is deliberately small and inspectable: one producer, one topic, one consumer, and one append-only target table.
+The repository includes a **bounded event-stream branch** built on Apache Kafka. It is deliberately small and inspectable: one producer, one topic, two consumers (live and rebuild), one hourly aggregate table, and one state table for cursors and offsets.
 
 ```mermaid
 flowchart LR
-    S["silver.events<br/>2,420,738 rows"] -->|"producer<br/>next 1,000 by id"| T["Kafka topic<br/>thelook.events"]
-    T -->|"consumer group<br/>depi-events-stream"| D["silver.events_stream<br/>append unseen ids"]
+    S["silver.events<br/>2,420,738 rows"] -->|"producer<br/>next 1,000 by (created_at, id)"| T["Kafka topic<br/>thelook.events"]
+    T -->|"consumer group<br/>depi-events-hourly"| D["gold.fact_stream_events_hourly<br/>hourly upsert"]
+    T -.->|"rebuild group<br/>depi-events-hourly-rebuild"| D
+    ST["stream.state<br/>producer cursor + consumer offset"] -.-> S
 ```
 
 ### Stream configuration
@@ -533,36 +538,44 @@ flowchart LR
 | **Topic** | `thelook.events` | `KAFKA_TOPIC` in `streaming/common.py` |
 | **Bootstrap (inside Compose)** | `kafka:9092` | `KAFKA_BOOTSTRAP` |
 | **Bootstrap (from the host)** | `localhost:9094` | Compose external listener |
-| **Consumer group** | `depi-events-stream` | `streaming/consumer.py` |
+| **Producer cursor** | `stream.state` row `producer` | `streaming/producer.py` |
+| **Consumer group** | `depi-events-hourly` | `streaming/consumer.py` |
+| **Rebuild consumer group** | `depi-events-hourly-rebuild` | `streaming/rebuild_consumer.py` |
 | **Batch size** | `1,000` rows | `STREAM_BATCH_SIZE` |
 | **Source** | `silver.events` | `streaming/common.py` |
-| **Target** | `silver.events_stream` | created with `LIKE silver.events` |
+| **Target** | `gold.fact_stream_events_hourly` | created by `sql/gold/galaxy_schema_etl.sql` |
+| **State** | `stream.state` | created at runtime by `ensure_objects` |
 
 ### Producer
 
 `src/depi_project/streaming/producer.py`:
 
-1. Reads `MAX(id)` from `silver.events_stream` as the high-water mark.
-2. Selects the next 1,000 rows from `silver.events` ordered by `id`.
-3. Serializes them as JSON records and publishes them to `thelook.events`.
-4. Flushes and closes the producer.
+1. Reads the `producer` cursor (`last_created_at`, `last_id`) from `stream.state`; it is empty on the first run.
+2. Selects the next 1,000 rows from `silver.events` where `created_at IS NOT NULL`, ordered by `(created_at, id)` and capped by `STREAM_BATCH_SIZE`.
+3. Serializes the rows as JSON, keyed by event `id`, and publishes them to `thelook.events` with `acks="all"` and three retries.
+4. Flushes the producer, then saves the last `(created_at, id)` as the new cursor. The cursor advances only after Kafka confirms the batch.
 
-On an empty stream table, the first run starts at the beginning of `silver.events`; it does not jump to the newest events. Replaying the full 2.42M-event table would therefore take many scheduled runs.
+On an empty state table the first run starts at the oldest events; it does not jump to the newest. Replaying the full 2.42M-event table therefore takes many scheduled runs.
 
-> Event `id` is stored as text. Both the producer watermark and its `ORDER BY id` are therefore lexicographic: a batch is the next 1,000 ids in string order, not in event-time order. The walk still advances through the table, but a numeric sequence or ingestion timestamp would be a safer cursor.
+> `id` is text, but the producer orders by `(created_at, id)`, so the cursor is event-time based with `id` as a tie-breaker. This is safer than the text-only `MAX(primary key)` cursor used by the Silver loader.
 
 ### Consumer
 
 `src/depi_project/streaming/consumer.py`:
 
-1. Subscribes to `thelook.events` with group `depi-events-stream`.
-2. Reads available messages until the 10-second consumer timeout.
-3. Deduplicates the batch by event `id`.
-4. Queries `silver.events_stream` for ids that already exist and keeps only new rows.
-5. Appends in 5,000-row chunks inside one database transaction.
-6. Commits offsets **only after** the database write succeeds.
+1. Subscribes to `thelook.events` with group `depi-events-hourly`, `auto_offset_reset="earliest"`, and `enable_auto_commit=False`.
+2. Drains the messages available within the 10-second timeout and keeps only offsets greater than the `consumer` offset stored in `stream.state`.
+3. Converts `created_at` to UTC and derives `event_date` and `hour`.
+4. Loads `gold.dim_date` and `gold.dim_event_profile` and joins them to the events; an unmatched event raises an error instead of being dropped.
+5. Aggregates the batch into `(date_key, hour, event_profile_key)` counts.
+6. Upserts the counts into `gold.fact_stream_events_hourly` (adding to any existing `event_count`) and stores the maximum offset in `stream.state` in the **same database transaction**.
+7. Commits the Kafka offsets only after that transaction succeeds.
 
-The effective contract is **at-least-once delivery with an idempotent sink**: redelivered messages are filtered by primary key, but there is no Kafka transaction spanning the database write and the offset commit.
+The effective contract is **at-least-once delivery with a state-table guard against double counting**: the aggregate and the stored offset move together, so a retry after a successful database commit but a failed Kafka commit is filtered out by `stream.state` instead of being added twice. The Kafka group offset is not the authority; `stream.state` is.
+
+### Rebuild consumer
+
+`src/depi_project/streaming/rebuild_consumer.py` uses the same logic with a separate group (`depi-events-hourly-rebuild`) and a separate state row (`consumer_rebuild`). Because it reads from `earliest` and adds to the aggregate, run it only when you intend to rebuild the aggregate from the topic (for example, after truncating `gold.fact_stream_events_hourly`); running it alongside the live consumer would double-count events. To replay again, delete the `consumer_rebuild` row from `stream.state` first.
 
 ### Running the stream locally
 
@@ -576,20 +589,25 @@ cd ..
 uv pip install kafka-python-ng
 export KAFKA_BOOTSTRAP=localhost:9094
 
-# Requires silver.events to contain rows
+# Requires silver.events rows, the Gold dimensions, and the aggregate table
 uv run python -m depi_project.streaming.producer
 uv run python -m depi_project.streaming.consumer
+
+# Optional replay into an empty aggregate table
+uv run python -m depi_project.streaming.rebuild_consumer
 ```
 
-Inside the Airflow stack, the same modules run with the default `kafka:9092` bootstrap; no extra environment variable is needed.
+Build Gold first: the consumer reads `gold.dim_date` and `gold.dim_event_profile` and writes `gold.fact_stream_events_hourly`, all created by the Gold SQL in Step 5. Inside the Airflow stack, the same modules run with the default `kafka:9092` bootstrap; no extra environment variable is needed.
 
 ### Scope and limitations
 
 - Only `events` are streamed; orders, products, and inventory are not.
-- Each producer run moves at most one batch (1,000 rows by default), selected by text `id` order rather than event time.
+- Each producer run moves at most one batch (1,000 rows by default), selected by `(created_at, id)`.
+- The consumer drains whatever the broker has available within the 10-second timeout; it is not batch-limited like the producer.
+- The consumer requires the Gold dimensions and aggregate table. The Airflow DAG's `read_from_kafka` task runs before the Gold rebuild, so build Gold before triggering the DAG.
 - The Airflow services do not declare a Kafka health dependency; start the broker before triggering the DAG.
 - The topic is auto-created by the broker; the Compose file does not declare partitions or retention explicitly.
-- `silver.events_stream` is not part of the Gold model, dbt views, Power BI report, or ML notebook.
+- `gold.fact_stream_events_hourly` is not consumed by dbt, Power BI, or the ML notebook.
 - There are no automated tests for the producer or consumer, and `kafka-python-ng` is not in `pyproject.toml`.
 
 ---
@@ -745,9 +763,10 @@ depi-project/
 │   │   ├── bronze/loader.py         # Schema-qualified reader
 │   │   └── silver/load_script.py    # Incremental Parquet -> Silver
 │   └── streaming/
-│       ├── common.py                # Topic, bootstrap, batch size, DDL
+│       ├── common.py                # Topic, bootstrap, batch size, state DDL
 │       ├── producer.py              # silver.events -> thelook.events
-│       └── consumer.py              # thelook.events -> silver.events_stream
+│       ├── consumer.py              # thelook.events -> gold.fact_stream_events_hourly
+│       └── rebuild_consumer.py      # Replay topic into the aggregate
 │
 ├── tests/                           # 60 pytest tests
 ├── validation/
@@ -943,7 +962,7 @@ uv run python -m depi_project.streaming.producer
 uv run python -m depi_project.streaming.consumer
 ```
 
-Each pair of runs moves one batch of up to 1,000 new events into `silver.events_stream`. This step is independent of Gold; skip it if you only need the warehouse.
+Each pair of runs aggregates up to 1,000 new events into `gold.fact_stream_events_hourly`. The producer only needs `silver.events`, but the consumer also needs the Gold dimensions and aggregate table. If Gold does not exist yet, run the Gold SQL from Step 5 before the consumer (or run only the producer now and the consumer after Step 5). This step is optional; skip it if you only need the warehouse.
 
 > The Airflow image already includes `kafka-python-ng` and uses `kafka:9092`. The install and export above are only for running the modules from the host.
 
@@ -1020,8 +1039,8 @@ docker compose down -v
 | Cleaning | 7 Parquet files in `cleaned_data/` |
 | Validation | 4 CSV reports in `validation/reports/` |
 | Silver | 7 tables; `silver.events` = 2,420,738 rows |
-| Stream | `silver.events_stream` gains up to 1,000 rows per run |
-| Gold | 3 facts + 6 dimensions + `vw_customer_activity` |
+| Stream | `gold.fact_stream_events_hourly` gains hourly rows per run |
+| Gold | 3 facts + 6 dimensions + `vw_customer_activity` + stream aggregate |
 | dbt | 10 views in the target schema |
 | Tests | 60 passed |
 | Power BI | 3 pages refresh successfully |
@@ -1266,10 +1285,10 @@ These are descriptive results from a fixed snapshot, not causal claims. There is
 |:--|:--|
 | **Medallion Data Engineering** | Separating raw `bronze`, typed/deduplicated `silver`, and dimensional `gold` contracts with Parquet (`cleaned_data/*.parquet`) as a replayable hand-off |
 | **Incremental ETL & Idempotency** | High-water-mark filtering (`MAX(pk)`), primary-key deduplication (`keep="last"`), and 10,000-row transactional batch inserts in `src/depi_project/etl/silver/load_script.py` |
-| **Dimensional Modeling** | Designing a three-fact, six-conformed-dimension galaxy schema with surrogate keys, degenerate dimensions, unknown members (`-1`), and `YYYYMMDD` integer date keys in `sql/gold/galaxy_schema_etl.sql` |
+| **Dimensional Modeling** | Designing a three-fact, six-conformed-dimension galaxy schema with surrogate keys, degenerate dimensions, unknown members (`-1`), `YYYYMMDD` integer date keys, and a stream aggregate in `sql/gold/galaxy_schema_etl.sql` |
 | **Analytics Engineering** | Publishing ten business-facing SQL views and `ref()` lineage in `depi_dbt/depi_analytics_new/`, while explicitly documenting revenue-status semantics against BI |
 | **Workflow Orchestration** | Orchestrating parallel Papermill notebook runs, a fail-fast Parquet gate, Silver loading, and Kafka tasks with `LocalExecutor` in `airflow/dags/depi_etl_dag.py` |
-| **Event Streaming** | Implementing a Kafka 3.9.0 KRaft producer/consumer pair (`src/depi_project/streaming/`) with primary-key deduplication and offset commits ordered after PostgreSQL writes |
+| **Event Streaming** | Implementing a Kafka 3.9.0 KRaft producer/consumer pair (`src/depi_project/streaming/`) with a `stream.state` cursor/offset guard, hourly aggregation, and offset commits ordered after PostgreSQL writes |
 | **Leakage-Safe ML Benchmarking** | Enforcing a strict `2021-06-08` temporal feature cutoff, independent SQL feature cross-checks, 5-fold CV, and out-of-fold threshold tuning in `notebooks/customer_churn_prediction.ipynb` |
 | **Automated Testing, Docker & CI/CD** | Writing 60 fast mocked unit tests (`tests/`), containerizing Airflow + Kafka (`airflow/docker-compose.yaml`), and gating pushes via `.github/workflows/ci.yml` |
 
@@ -1283,10 +1302,10 @@ These are descriptive results from a fixed snapshot, not causal claims. There is
 | **High** | Extend the Airflow DAG to validation, Gold, dbt, and a BI refresh | The orchestration boundary is currently the biggest operational gap |
 | **High** | Add dbt tests, `sources.yml`, and exposures | Make the analytics layer self-verifying and lineage-aware |
 | **High** | Extend CI with SQL linting and a dbt build against an ephemeral PostgreSQL instance | CI currently parses dbt but does not execute the models |
-| **Medium** | Promote the Kafka bridge from a bounded batch to a continuous consumer, and publish `events_stream` to Gold | Turn the streaming demo into an operational event path |
+| **Medium** | Promote the Kafka bridge from a bounded batch to a continuous consumer, and feed the hourly aggregate into dbt and Power BI | Turn the streaming demo into an operational event path |
 | **Medium** | Add producer/consumer tests and declare `kafka-python-ng` in `pyproject.toml` | Close the streaming dependency and test gap |
 | **Medium** | Replace the full Gold rebuild with merge/upsert facts | Reduce runtime and enable incremental refreshes |
-| **Medium** | Replace the text-based `MAX(pk)` / `MAX(id)` watermarks with numeric sequences or ingestion timestamps | Make Silver loads and Kafka batches safe for non-monotonic or UUID keys |
+| **Medium** | Replace the text-based `MAX(pk)` watermark in the Silver loader with a numeric sequence or ingestion timestamp | Make Silver loads safe for non-monotonic or UUID keys |
 | **Medium** | Convert cleaning notebooks to parameterized scripts | Make the pipeline fully headless and testable end to end |
 | **Medium** | Add an integration test against a disposable PostgreSQL instance | Cover the loader and Gold SQL, not just mocked units |
 | **Medium** | Parameterize the Power BI Parquet path and commit a `.pbix` + screenshot | Improve reproducibility and portfolio presentation |

@@ -45,9 +45,9 @@ Raw operational data
 📊 Analytics + 🤖 Machine Learning
 ```
 
-A separate **Kafka branch** replays cleaned website events from `silver.events` into `silver.events_stream`. It is a bounded demonstration path, not part of Gold.
+A separate **Kafka branch** replays cleaned website events from `silver.events` and aggregates them into `gold.fact_stream_events_hourly`. It is a bounded demonstration path, not part of the core Gold model.
 
-The final warehouse contains **3 fact tables** and **6 dimensions**, built from **3.4 million cleaned records**. Analysts can then ask questions like *"Which category has the best margin?"* or *"Which customers are about to churn?"* without touching raw data.
+The final warehouse contains **3 core fact tables**, **6 dimensions**, and a **stream aggregate**, built from **3.4 million cleaned records**. Analysts can then ask questions like *"Which category has the best margin?"* or *"Which customers are about to churn?"* without touching raw data.
 
 ---
 
@@ -174,11 +174,10 @@ sequenceDiagram
 | `inventory_items` | One row per inventory unit | Stock, cost, and sold status |
 | `distribution_centers` | One row per warehouse | Fulfillment geography |
 | `events` | One row per event | Clickstream behavior and traffic source |
-| `events_stream` | One streamed copy of an event | Kafka replay target; not consumed by Gold |
 | `customer_reviews` | One row per review | Ratings and review text |
 | `customer_activity` | One row per customer | Derived first/last order + recency |
 
-> `events_stream` is created at runtime by the Kafka producer and consumer. `customer_reviews` and `customer_activity` are defined in the Silver DDL but are not created or loaded by the current pipeline; customer activity is derived in Gold as `gold.vw_customer_activity`.
+> `customer_reviews` and `customer_activity` are defined in the Silver DDL but are not created or loaded by the current pipeline; customer activity is derived in Gold as `gold.vw_customer_activity`. The Kafka branch reads `silver.events` and writes only to `gold.fact_stream_events_hourly`, keeping its cursors in `stream.state`.
 
 > **Grain** means *"what does one row represent?"* Always know the grain before you join.
 
@@ -197,6 +196,8 @@ sequenceDiagram
 `dim_date`, `dim_user`, `dim_product`, `dim_location`, `dim_distribution_center`, `dim_event_profile`.
 
 **View:** `vw_customer_activity` summarizes first/last order, recency, and an `is_active` flag per customer.
+
+**Stream aggregate:** `fact_stream_events_hourly` is populated by the Kafka consumer, not the Gold ETL. One row per date / hour / event profile, with an `event_count`. A Gold rebuild recreates it empty; reset the consumer offset (or replay with `rebuild_consumer`) to refill it.
 
 ---
 
@@ -270,9 +271,10 @@ src/depi_project/
 │   ├── bronze/loader.py       → load_table(schema, table)
 │   └── silver/load_script.py  → incremental Parquet → Silver
 └── streaming/
-    ├── common.py              → topic, bootstrap, batch size, stream DDL
+    ├── common.py              → topic, bootstrap, batch size, state DDL
     ├── producer.py            → silver.events → thelook.events
-    └── consumer.py            → thelook.events → silver.events_stream
+    ├── consumer.py            → thelook.events → gold.fact_stream_events_hourly
+    └── rebuild_consumer.py    → replay topic → same aggregate
 ```
 
 | File | Read it when you want to… |
@@ -281,8 +283,9 @@ src/depi_project/
 | `dbconnection/connection.py` | Change database credentials or pooling |
 | `etl/bronze/loader.py` | See how notebooks read source tables |
 | `etl/silver/load_script.py` | Add a table to the Silver load or debug incremental loads |
-| `streaming/producer.py` | See how the Kafka batch is selected and published |
-| `streaming/consumer.py` | Understand deduplication and offset-commit behavior |
+| `streaming/producer.py` | See how the Kafka batch and cursor are managed |
+| `streaming/consumer.py` | Understand the hourly aggregation and offset-commit behavior |
+| `streaming/rebuild_consumer.py` | Replay the topic into the aggregate with a separate offset |
 | `sql/silver/create/schema.sql` | Inspect Silver column types |
 | `sql/gold/galaxy_schema_etl.sql` | Understand or change the dimensional model |
 | `depi_dbt/.../models/*.sql` | See the business-facing analytics layer |
@@ -319,12 +322,14 @@ uv run jupyter lab validation/01_schema_validation.ipynb
 # 3. Load Silver
 uv run python -m depi_project.etl.silver.load_script
 
-# 4. Stream events through Kafka (optional)
+# 4. Stream events through Kafka (optional; requires Gold from Step 5)
 cd airflow && docker compose up -d kafka && cd ..
 uv pip install kafka-python-ng
 export KAFKA_BOOTSTRAP=localhost:9094
 uv run python -m depi_project.streaming.producer
 uv run python -m depi_project.streaming.consumer
+# optional replay into an empty aggregate table
+uv run python -m depi_project.streaming.rebuild_consumer
 
 # 5. Build Gold
 set -a && source .env && set +a
@@ -341,6 +346,8 @@ uv run pytest tests/ -v
 ```
 
 > ⚠️ The Gold SQL starts with `DROP SCHEMA IF EXISTS gold CASCADE`. It is a **full rebuild**, not an incremental merge. Don't run it against a warehouse you can't recreate.
+
+> The Kafka consumer reads `gold.dim_date` and `gold.dim_event_profile` and writes `gold.fact_stream_events_hourly`, so run Step 5 before the consumer if Gold does not exist. The producer alone only needs `silver.events`.
 
 ---
 
@@ -424,7 +431,7 @@ The ML notebook goes one step further: it asks *"which customers will still be a
 | **Idempotent** | Safe to run repeatedly with the same result |
 | **Parquet** | A compressed, columnar file format optimized for analytics |
 | **Kafka** | A distributed event log; here it carries a bounded batch of cleaned events |
-| **Consumer group** | A named set of Kafka consumers that share offsets; this project uses `depi-events-stream` |
+| **Consumer group** | A named set of Kafka consumers that share offsets; this project uses `depi-events-hourly` (and `depi-events-hourly-rebuild` for replay) |
 | **dbt** | A SQL transformation framework that builds and documents models |
 | **Data leakage** | Using information from the future/target period in model features |
 | **ROC-AUC** | A ranking metric for classifiers across all thresholds |
@@ -440,7 +447,7 @@ If you're reviewing this as a portfolio project, here is what it shows:
 - **Dimensional modeling** — facts, dimensions, grains, surrogate keys, unknown members
 - **Data quality discipline** — validation reports and reusable checks
 - **Production habits** — idempotent loads, transactions, environment config, tests
-- **Event streaming** — a bounded Kafka producer/consumer with deduplication and ordered offset commits
+- **Event streaming** — a bounded Kafka producer/consumer with cursor tracking, hourly aggregation, and ordered offset commits
 - **Analytics engineering** — dbt marts with real business logic
 - **ML maturity** — leakage guards, cross-validation, threshold tuning, baseline comparison
 - **Communication** — documented decisions, diagrams, and a reproducible setup

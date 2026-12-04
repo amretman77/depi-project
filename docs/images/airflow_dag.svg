@@ -63,12 +63,12 @@
   <rect x="1134" y="376" width="206" height="96" rx="14" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/>
   <text x="1237" y="410" font-size="10" fill="#0D9488" font-weight="700" text-anchor="middle" letter-spacing="2">STREAM · CONSUME</text>
   <text x="1237" y="436" font-size="16" fill="#0F172A" font-weight="700" text-anchor="middle">read_from_kafka</text>
-  <text x="1237" y="458" font-size="10.5" fill="#475569" text-anchor="middle">dedupe + append</text>
+  <text x="1237" y="458" font-size="10.5" fill="#475569" text-anchor="middle">hourly aggregate</text>
   <line x1="1342" y1="424" x2="1382" y2="424" stroke="#0D9488" stroke-width="1.8" stroke-linecap="round" marker-end="url(#tarrow)"/>
 
   <rect x="1390" y="392" width="154" height="64" rx="12" fill="#0F172A"/>
   <text x="1467" y="418" font-size="10" fill="#94A3B8" font-weight="700" text-anchor="middle" letter-spacing="2">DONE</text>
-  <text x="1467" y="440" font-size="13" fill="#F8FAFC" font-weight="700" text-anchor="middle">Silver + stream</text>
+  <text x="1467" y="440" font-size="13" fill="#F8FAFC" font-weight="700" text-anchor="middle">Silver + hourly agg</text>
 
   <!-- Info cards -->
   <rect x="56" y="540" width="358" height="82" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
@@ -89,8 +89,8 @@
   <text x="1220" y="612" font-size="10.5" fill="#64748B">thelook.events topic</text>
 
   <rect x="56" y="658" width="1488" height="1" fill="#CBD5E1"/>
-  <text x="56" y="688" font-size="12" fill="#64748B">Scope: cleaning → Silver → Kafka event copy. Validation, the Gold rebuild, dbt, Power BI refresh, and ML remain separate steps.</text>
-  <text x="56" y="710" font-size="12" fill="#64748B">The DAG is defined in airflow/dags/depi_etl_dag.py; Kafka defaults to kafka:9092 and silver.events_stream, with kafka-python-ng baked into the image.</text>
+  <text x="56" y="688" font-size="12" fill="#64748B">Scope: cleaning → Silver → Kafka hourly aggregate. Validation, the Gold rebuild, dbt, Power BI refresh, and ML remain separate steps.</text>
+  <text x="56" y="710" font-size="12" fill="#64748B">The DAG is defined in airflow/dags/depi_etl_dag.py; Kafka defaults to kafka:9092 and gold.fact_stream_events_hourly, with kafka-python-ng baked into the image.</text>
 
   <defs>
     <marker id="garrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
