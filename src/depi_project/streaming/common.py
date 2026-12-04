@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 TOPIC = os.getenv("KAFKA_TOPIC", "thelook.events")
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
-BATCH_SIZE = int(os.getenv("STREAM_BATCH_SIZE", 1000))
+BATCH_SIZE = int(os.getenv("STREAM_BATCH_SIZE", 100000))
 
 SRC = "silver.events"
 AGG = "gold.fact_stream_events_hourly"
