@@ -1294,6 +1294,36 @@ These are descriptive results from a fixed snapshot, not causal claims. There is
 
 ---
 
+<a id="streamlit-platform"></a>
+## 🖥️ Project Genesis — Streamlit Analytics & ML Platform
+
+The repository includes a production-grade dark analytics and machine learning web application built with **Streamlit** and **Plotly** directly on top of the PostgreSQL `gold` schema and pre-trained ML pipelines.
+
+### Features
+
+- **01 · Command Center**: Executive KPIs (Revenue, Profit, Orders, AOV, Customers, Products, Units Sold), monthly trends, lifecycle mix, category leaders, and query-verified observations.
+- **02 · Data Explorer**: Server-side SQL discovery, search, column filtering, sorting, and pagination across all 20 `gold` tables and dbt views.
+- **03 · Business Intelligence**: Multi-dimensional analytics studio (Revenue, Product/Brand, Customer/Geo, Orders/Inventory) driven by live date, department, category, brand, and status filters.
+- **04 · Machine Learning Lab**:
+  - **Customer Churn Intelligence**: Saved `LogisticRegression` pipeline (`SimpleImputer` + `StandardScaler`), 8 exact features, preserved `0.491` decision threshold, and real Gold customer preset loader.
+  - **Revenue & Profit Forecasting**: All 4 pre-trained models (`LinearRegression` & `RandomForestRegressor` for `Monthly_Revenue` and `Monthly_Profit`), 18 exact features with auto-calculated 3-month rolling means and quarters, and 8-month backtest comparison.
+  - **Customer Segmentation Studio**: Saved `KMeans` (`k=4`) RFM pipeline (`log1p` + `StandardScaler`), 2D PCA projection (`78.1%` variance explained), cluster profiles, and interactive new-customer assignment.
+- **05 · Pipeline Architecture**: Interactive Medallion + Kafka streaming + dbt + ML data lineage diagram and layer footprint.
+- **06 · Pipeline Monitoring**: PostgreSQL health & latency, schema row counts, data freshness timestamps, Kafka `stream.state` cursors, dbt `run_results.json`, Parquet staging inventory, and Airflow REST API probe with historical local log fallback.
+
+### Launch Instructions
+
+```bash
+# Ensure PostgreSQL is running and .env is configured
+uv run streamlit run streamlit_app/app.py
+```
+
+Open in your browser: `http://localhost:8501`
+
+> Note on unpersisted profit models: `lr_profit` and `rf_profit` from `models/Ecommernce.ipynb` were originally in notebook memory only; they are exported once to `models/exported/` via `uv run python scripts/export_profit_models.py` so the Streamlit app performs pure inference with zero runtime retraining.
+
+---
+
 <a id="future-improvements"></a>
 ## 🛣️ Future Improvements
 
