@@ -1,0 +1,24 @@
+artifact_path: file:c:/Users/Ard Al Jood/OneDrive - Alexandria University/Desktop/Customer_Segmentation/notebooks/mlruns/4/models/m-378b249c2dbf4d388033ee05680d9458/artifacts
+flavors:
+  python_function:
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.sklearn
+    model_path: model.skops
+    predict_fn: predict
+    python_version: 3.12.10
+  sklearn:
+    code: null
+    pickled_model: model.skops
+    serialization_format: skops
+    sklearn_version: 1.9.1
+    skops_trusted_types:
+    - numpy.dtype
+mlflow_version: 3.18.0
+model_id: m-378b249c2dbf4d388033ee05680d9458
+model_size_bytes: 30764
+model_uuid: m-378b249c2dbf4d388033ee05680d9458
+prompts: null
+run_id: aff82a1f0c764eb8a94700afaa1517d5
+utc_time_created: '2026-12-04 17:01:45.659041'
