@@ -589,6 +589,7 @@ with tab_seg:
             color_discrete_sequence=PALETTE[:4],
             opacity=0.55,
             hover_data=["Recency", "Frequency", "Monetary"],
+            render_mode="svg",
         )
         centroids = seg_data["centroids_pca"]
         fig_pca.add_trace(
