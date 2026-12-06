@@ -1,4 +1,4 @@
-"""Project Genesis — TheLook Enterprise Analytics & Machine Learning Platform."""
+"""CommercePulse — E-commerce Intelligence & Decision Support Platform."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from streamlit_app.components.layout import apply_theme  # noqa: E402
 from streamlit_app.components.sidebar import render_sidebar_chrome  # noqa: E402
 
 st.set_page_config(
-    page_title="Project Genesis · TheLook Analytics & ML",
+    page_title="CommercePulse · E-commerce Intelligence Platform",
     page_icon="◆",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -28,32 +28,42 @@ apply_theme()
 render_sidebar_chrome()
 
 PAGES = {
-    "Analytics": [
+    "Commercial Intelligence": [
         st.Page(
             "pages/01_Command_Center.py",
-            title="Command Center",
+            title="Business Overview",
             icon=":material/space_dashboard:",
             default=True,
         ),
+        st.Page(
+            "pages/03_Business_Intelligence.py",
+            title="Sales & Customer Analytics",
+            icon=":material/monitoring:",
+        ),
+        st.Page(
+            "pages/07_Inventory_Intelligence.py",
+            title="Inventory Intelligence",
+            icon=":material/inventory_2:",
+        ),
+    ],
+    "Predictive & Real-Time": [
+        st.Page(
+            "pages/04_Machine_Learning_Lab.py",
+            title="ML Insights & Forecasting",
+            icon=":material/model_training:",
+        ),
+        st.Page(
+            "pages/08_Real_Time_Activity.py",
+            title="Real-Time Activity",
+            icon=":material/sensors:",
+        ),
+    ],
+    "Data Platform": [
         st.Page(
             "pages/02_Data_Explorer.py",
             title="Data Explorer",
             icon=":material/table_view:",
         ),
-        st.Page(
-            "pages/03_Business_Intelligence.py",
-            title="Business Intelligence",
-            icon=":material/monitoring:",
-        ),
-    ],
-    "Machine Learning": [
-        st.Page(
-            "pages/04_Machine_Learning_Lab.py",
-            title="Machine Learning Lab",
-            icon=":material/model_training:",
-        ),
-    ],
-    "Data Engineering": [
         st.Page(
             "pages/05_Pipeline_Architecture.py",
             title="Pipeline Architecture",

@@ -42,11 +42,11 @@ from streamlit_app.utils.formatting import (  # noqa: E402
 )
 
 render_page_header(
-    eyebrow="01 · COMMAND CENTER",
+    eyebrow="COMMERCEPULSE · BUSINESS OVERVIEW",
     title="Executive Business Overview",
     subtitle=(
-        "Live commercial performance across the PostgreSQL Gold warehouse — "
-        "revenue, margin, order velocity, customer segments, and category leaders."
+        "Unified commercial performance across the PostgreSQL Gold warehouse — "
+        "revenue, margin, order velocity, customer segments, inventory health, and category leaders."
     ),
     badge_label="Gold Schema · Read-Only",
     badge_variant="info",
@@ -299,17 +299,21 @@ with col_obs:
         )
 
 with col_nav:
-    render_section_header("Workspace Shortcuts", "Jump to specialized modules")
+    render_section_header("Workspace Shortcuts", "Jump to specialized intelligence modules")
     sc1, sc2 = st.columns(2, gap="small")
     with sc1:
+        if st.button("Inventory Intelligence", width="stretch", key="nav_inventory"):
+            st.switch_page("pages/07_Inventory_Intelligence.py")
+        if st.button("Real-Time Activity", width="stretch", key="nav_realtime"):
+            st.switch_page("pages/08_Real_Time_Activity.py")
         if st.button("Open Data Explorer", width="stretch", key="nav_explorer"):
             st.switch_page("pages/02_Data_Explorer.py")
-        if st.button("Open ML Lab", width="stretch", key="nav_ml"):
-            st.switch_page("pages/04_Machine_Learning_Lab.py")
         if st.button("Pipeline Architecture", width="stretch", key="nav_arch"):
             st.switch_page("pages/05_Pipeline_Architecture.py")
     with sc2:
-        if st.button("Business Intelligence", width="stretch", key="nav_bi"):
+        if st.button("Sales & Customer BI", width="stretch", key="nav_bi"):
             st.switch_page("pages/03_Business_Intelligence.py")
+        if st.button("ML & Forecasting", width="stretch", key="nav_ml"):
+            st.switch_page("pages/04_Machine_Learning_Lab.py")
         if st.button("Pipeline Monitoring", width="stretch", key="nav_mon"):
             st.switch_page("pages/06_Pipeline_Monitoring.py")

@@ -122,6 +122,67 @@ services:
       start_period: 20s
     restart: always
 
+  kafka-simulator:
+    build: .
+    entrypoint: ["python"]
+    command: ["-m", "depi_project.streaming.simulator_controller"]
+    working_dir: /opt/airflow/project
+    environment:
+      PYTHONPATH: /opt/airflow/project/src
+      DB_HOST: host.docker.internal
+      KAFKA_BOOTSTRAP: kafka:9092
+      SIMULATOR_KAFKA_TOPIC: thelook.events.simulated
+    volumes:
+      - ${AIRFLOW_PROJ_DIR:-.}/..:/opt/airflow/project
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    user: "${AIRFLOW_UID:-50000}:0"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"from depi_project.dbconnection.connection import get_engine; from depi_project.streaming.simulator_state import get_service_heartbeats; hbs=get_service_heartbeats(get_engine()); raise SystemExit(0 if hbs.get('simulator_controller', {}).get('alive') else 1)\"",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  kafka-consumer:
+    build: .
+    entrypoint: ["python"]
+    command: ["-m", "depi_project.streaming.simulator_consumer"]
+    working_dir: /opt/airflow/project
+    environment:
+      PYTHONPATH: /opt/airflow/project/src
+      DB_HOST: host.docker.internal
+      KAFKA_BOOTSTRAP: kafka:9092
+      SIMULATOR_KAFKA_TOPIC: thelook.events.simulated
+      SIMULATOR_KAFKA_GROUP: depi-events-simulator
+    volumes:
+      - ${AIRFLOW_PROJ_DIR:-.}/..:/opt/airflow/project
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    user: "${AIRFLOW_UID:-50000}:0"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"from depi_project.dbconnection.connection import get_engine; from depi_project.streaming.simulator_state import get_service_heartbeats; hbs=get_service_heartbeats(get_engine()); raise SystemExit(0 if hbs.get('simulator_consumer', {}).get('alive') else 1)\"",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
 volumes:
   postgres-db-volume:
   kafka-data:

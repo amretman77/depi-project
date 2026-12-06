@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -253,9 +254,54 @@ class TestStreamlitPagesRender:
             "04_Machine_Learning_Lab.py",
             "05_Pipeline_Architecture.py",
             "06_Pipeline_Monitoring.py",
+            "07_Inventory_Intelligence.py",
+            "08_Real_Time_Activity.py",
         ],
     )
     def test_page_renders_without_exception(self, page_file: str):
         at = AppTest.from_file(str(PAGES_DIR / page_file), default_timeout=20)
         at.run()
         assert not at.exception, f"{page_file} raised exceptions: {at.exception}"
+
+    def test_inventory_page_kpis_and_error_handling(self):
+        at = AppTest.from_file(str(PAGES_DIR / "07_Inventory_Intelligence.py"), default_timeout=20)
+        at.run()
+        assert not at.exception
+        assert len(at.tabs) == 3
+
+        from streamlit_app.services.database import DatabaseQueryError
+        from streamlit_app.services.inventory_service import get_inventory_filter_options
+
+        get_inventory_filter_options.clear()
+        with patch(
+            "streamlit_app.services.inventory_service.run_query",
+            side_effect=DatabaseQueryError("simulated outage"),
+        ):
+            at_err = AppTest.from_file(
+                str(PAGES_DIR / "07_Inventory_Intelligence.py"), default_timeout=20
+            )
+            at_err.run()
+            assert not at_err.exception
+            assert len(at_err.error) >= 1
+        get_inventory_filter_options.clear()
+
+    def test_realtime_page_controls_and_error_handling(self):
+        at = AppTest.from_file(str(PAGES_DIR / "08_Real_Time_Activity.py"), default_timeout=20)
+        at.run()
+        assert not at.exception
+        # Radio mode selector + 5 control buttons (Start, Pause, Resume, Stop, Apply Rate)
+        assert len(at.radio) >= 1
+        assert len(at.button) >= 5
+
+        from streamlit_app.services.database import DatabaseQueryError
+
+        with patch(
+            "streamlit_app.services.simulator_service.ensure_simulator_objects",
+            side_effect=DatabaseQueryError("db unreachable"),
+        ):
+            at_err = AppTest.from_file(
+                str(PAGES_DIR / "08_Real_Time_Activity.py"), default_timeout=20
+            )
+            at_err.run()
+            assert not at_err.exception
+            assert len(at_err.error) >= 1

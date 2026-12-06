@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 import pandas as pd
 from kafka import KafkaProducer
@@ -6,7 +7,12 @@ from sqlalchemy import text
 
 from depi_project.dbconnection.connection import get_engine
 from depi_project.streaming.common import (
-    BATCH_SIZE, BOOTSTRAP, SRC, STATE, TOPIC, ensure_objects,
+    BATCH_SIZE,
+    BOOTSTRAP,
+    SRC,
+    STATE,
+    TOPIC,
+    ensure_objects,
 )
 
 
@@ -30,43 +36,114 @@ def save_cursor(engine, ts, last_id):
         )
 
 
-def main():
-    engine = get_engine()
-    ensure_objects(engine)
-    cursor = get_cursor(engine)
-
-    if cursor is None:
-        query = text(
-            f"SELECT * FROM {SRC} WHERE created_at IS NOT NULL "
-            f"ORDER BY created_at, id LIMIT :n"
-        )
-        params = {"n": BATCH_SIZE}
-    else:
-        query = text(
-            f"SELECT * FROM {SRC} WHERE created_at IS NOT NULL "
-            f"AND (created_at, id) > (:ts, :id) ORDER BY created_at, id LIMIT :n"
-        )
-        params = {"ts": cursor[0], "id": cursor[1], "n": BATCH_SIZE}
-
-    with engine.connect() as conn:
-        df = pd.read_sql(query, conn, params=params)
-
-    if df.empty:
-        print("producer: nothing new to send")
-        return
-
-    records = json.loads(df.to_json(orient="records", date_format="iso"))
-    producer = KafkaProducer(
-        bootstrap_servers=BOOTSTRAP,
+def create_kafka_producer(bootstrap_servers: str = BOOTSTRAP) -> KafkaProducer:
+    """Create a configured KafkaProducer using project-standard JSON serialization."""
+    return KafkaProducer(
+        bootstrap_servers=bootstrap_servers,
         acks="all",
         retries=3,
         key_serializer=lambda k: k.encode("utf-8"),
         value_serializer=lambda v: json.dumps(v).encode("utf-8"),
     )
-    for rec in records:
-        producer.send(TOPIC, key=str(rec["id"]), value=rec)
+
+
+def fetch_events_batch(
+    engine,
+    cursor: tuple[Any, str] | None = None,
+    limit: int = BATCH_SIZE,
+    src_table: str = SRC,
+) -> pd.DataFrame:
+    """Fetch a deterministic slice of historical events ordered by (created_at, id)."""
+    if cursor is None or cursor[0] is None or cursor[1] is None:
+        query = text(
+            f"SELECT * FROM {src_table} WHERE created_at IS NOT NULL "
+            f"ORDER BY created_at, id LIMIT :n"
+        )
+        params: dict[str, Any] = {"n": int(limit)}
+    else:
+        query = text(
+            f"SELECT * FROM {src_table} WHERE created_at IS NOT NULL "
+            f"AND (created_at, id) > (:ts, :id) ORDER BY created_at, id LIMIT :n"
+        )
+        params = {"ts": cursor[0], "id": str(cursor[1]), "n": int(limit)}
+
+    with engine.connect() as conn:
+        return pd.read_sql(query, conn, params=params)
+
+
+def serialize_event_records(
+    df: pd.DataFrame,
+    *,
+    simulated: bool = False,
+    simulation_id: str | None = None,
+    cycle_number: int = 1,
+) -> list[dict[str, Any]]:
+    """Serialize a DataFrame of events into JSON-ready dicts, tagging simulated records."""
+    if df.empty:
+        return []
+    records = json.loads(df.to_json(orient="records", date_format="iso"))
+    if simulated:
+        for rec in records:
+            event_id = str(rec["id"])
+            rec["is_simulated"] = True
+            rec["simulation_id"] = simulation_id
+            rec["cycle_number"] = int(cycle_number)
+            rec["message_id"] = (
+                f"{simulation_id}:{int(cycle_number)}:{event_id}"
+                if simulation_id
+                else f"sim:{int(cycle_number)}:{event_id}"
+            )
+    return records
+
+
+def publish_records(
+    producer: KafkaProducer,
+    topic: str,
+    records: list[dict[str, Any]],
+    *,
+    collect_metadata: bool = False,
+    timeout_sec: float = 10.0,
+) -> list[dict[str, Any]]:
+    """Publish serialized event dicts to Kafka and flush; optionally return broker metadata."""
+    futures = [
+        (rec, producer.send(topic, key=str(rec["id"]), value=rec))
+        for rec in records
+    ]
     producer.flush()
-    producer.close()
+    if not collect_metadata:
+        return []
+
+    delivered: list[dict[str, Any]] = []
+    for rec, fut in futures:
+        meta = fut.get(timeout=timeout_sec)
+        delivered.append(
+            {
+                "record": rec,
+                "topic": getattr(meta, "topic", topic),
+                "partition": getattr(meta, "partition", None),
+                "offset": getattr(meta, "offset", None),
+            }
+        )
+    return delivered
+
+
+def main():
+    engine = get_engine()
+    ensure_objects(engine)
+    cursor = get_cursor(engine)
+
+    df = fetch_events_batch(engine, cursor=cursor, limit=BATCH_SIZE, src_table=SRC)
+
+    if df.empty:
+        print("producer: nothing new to send")
+        return
+
+    records = serialize_event_records(df, simulated=False)
+    producer = create_kafka_producer(BOOTSTRAP)
+    try:
+        publish_records(producer, TOPIC, records, collect_metadata=False)
+    finally:
+        producer.close()
 
     # move the cursor only after Kafka confirmed the whole batch
     save_cursor(engine, df["created_at"].iloc[-1].to_pydatetime(), str(df["id"].iloc[-1]))

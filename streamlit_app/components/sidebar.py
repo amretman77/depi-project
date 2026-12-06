@@ -19,9 +19,9 @@ def render_sidebar_chrome() -> None:
         st.markdown(
             """
             <div class="sidebar-brand">
-                <div class="sidebar-brand-eyebrow">PROJECT GENESIS</div>
-                <div class="sidebar-brand-title">TheLook Intelligence</div>
-                <div class="sidebar-brand-sub">Gold Warehouse &amp; ML Studio</div>
+                <div class="sidebar-brand-eyebrow">COMMERCEPULSE</div>
+                <div class="sidebar-brand-title">E-commerce Intelligence</div>
+                <div class="sidebar-brand-sub">Decision Support &amp; Streaming</div>
             </div>
             """,
             unsafe_allow_html=True,
