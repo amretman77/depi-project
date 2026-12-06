@@ -320,6 +320,31 @@ class TestStreamlitPagesRender:
         at.run()
         assert not at.exception, f"app.py raised exceptions: {at.exception}"
 
+    def test_dataforge_logo_integration_and_paths(self):
+        project_root = PAGES_DIR.parents[1]
+        assets_dir = project_root / "assets"
+        assert (assets_dir / "logo_icon.png").exists()
+        assert (assets_dir / "logo_monochrome_white.png").exists()
+
+        # Entry point configures favicon + sidebar logo without crashing
+        at_app = AppTest.from_file(str(PAGES_DIR.parent / "app.py"), default_timeout=20)
+        at_app.run()
+        assert not at_app.exception
+
+        # Main dashboard header displays DataForge logo
+        at_cc = AppTest.from_file(str(PAGES_DIR / "01_Command_Center.py"), default_timeout=20)
+        at_cc.run()
+        assert not at_cc.exception
+        cc_markdown = "\n".join(md.value for md in at_cc.markdown)
+        assert "DataForge logo" in cc_markdown
+        assert "data:image/png;base64," in cc_markdown
+
+        # Secondary pages do not duplicate the header logo
+        at_de = AppTest.from_file(str(PAGES_DIR / "02_Data_Explorer.py"), default_timeout=20)
+        at_de.run()
+        assert not at_de.exception
+        assert "DataForge logo" not in "\n".join(md.value for md in at_de.markdown)
+
     @pytest.mark.parametrize(
         "page_file",
         [

@@ -41,6 +41,8 @@ from streamlit_app.utils.formatting import (  # noqa: E402
     format_percent,
 )
 
+HEADER_LOGO_PATH = PROJECT_ROOT / "assets" / "logo_monochrome_white.png"
+
 render_page_header(
     eyebrow="COMMERCEPULSE · BUSINESS OVERVIEW",
     title="Executive Business Overview",
@@ -50,6 +52,7 @@ render_page_header(
     ),
     badge_label="Gold Schema · Read-Only",
     badge_variant="info",
+    logo_path=HEADER_LOGO_PATH,
 )
 
 try:

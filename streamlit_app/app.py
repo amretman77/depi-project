@@ -17,12 +17,23 @@ if str(SRC_DIR) not in sys.path:
 from streamlit_app.components.layout import apply_theme  # noqa: E402
 from streamlit_app.components.sidebar import render_sidebar_chrome  # noqa: E402
 
+ASSETS_DIR = PROJECT_ROOT / "assets"
+FAVICON_PATH = ASSETS_DIR / "logo_icon.png"
+SIDEBAR_LOGO_PATH = ASSETS_DIR / "logo_monochrome_white.png"
+
 st.set_page_config(
     page_title="CommercePulse · E-commerce Intelligence Platform",
-    page_icon="◆",
+    page_icon=str(FAVICON_PATH) if FAVICON_PATH.exists() else "◆",
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+if SIDEBAR_LOGO_PATH.exists():
+    st.logo(
+        str(SIDEBAR_LOGO_PATH),
+        icon_image=str(FAVICON_PATH) if FAVICON_PATH.exists() else None,
+        size="large",
+    )
 
 apply_theme()
 render_sidebar_chrome()
