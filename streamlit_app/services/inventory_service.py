@@ -7,7 +7,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from streamlit_app.services.database import run_query
+from streamlit_app.services.database import add_in_clause, run_query
 
 DEFAULT_LOW_STOCK_THRESHOLD = 5
 
@@ -48,13 +48,7 @@ def _build_inventory_filter_clauses(
         ("dp.brand", list(brands), "brand"),
         ("dc.name", list(distribution_centers), "dc"),
     ]:
-        if vals:
-            phs = []
-            for idx, val in enumerate(vals):
-                key = f"{prefix}_{idx}"
-                params[key] = val
-                phs.append(f":{key}")
-            clauses.append(f"{col} IN ({', '.join(phs)})")
+        add_in_clause(clauses, params, col, vals, prefix)
 
     if search_text and search_text.strip():
         params["search_pat"] = f"%{search_text.strip()}%"
@@ -302,49 +296,31 @@ def get_product_stock_distribution_and_extremes(
         params,
     )
 
-    highest_df = run_query(
-        f"""
-        SELECT
-            dp.product_id,
-            dp.name AS product_name,
-            dp.brand,
-            dp.category,
-            COALESCE(MAX(dc.name), 'Unassigned') AS distribution_center,
-            COALESCE(SUM(CASE WHEN fi.is_sold = 0 THEN 1 ELSE 0 END), 0)::bigint AS available_qty,
-            COALESCE(SUM(CASE WHEN fi.is_sold = 1 THEN 1 ELSE 0 END), 0)::bigint AS sold_qty,
-            COALESCE(SUM(fi.cost) FILTER (WHERE fi.is_sold = 0), 0)::float AS in_stock_cost
-        FROM gold.dim_product dp
-        LEFT JOIN gold.fact_inventory fi ON fi.product_key = dp.product_key
-        LEFT JOIN gold.dim_distribution_center dc ON dc.dc_key = fi.dc_key
-        {where_sql}
-        GROUP BY dp.product_key, dp.product_id, dp.name, dp.brand, dp.category
-        ORDER BY available_qty DESC, in_stock_cost DESC
-        LIMIT :lim
-        """,
-        params,
-    )
+    def _fetch_extremes(dc_fallback: str, order_sql: str) -> pd.DataFrame:
+        return run_query(
+            f"""
+            SELECT
+                dp.product_id,
+                dp.name AS product_name,
+                dp.brand,
+                dp.category,
+                COALESCE(MAX(dc.name), '{dc_fallback}') AS distribution_center,
+                COALESCE(SUM(CASE WHEN fi.is_sold = 0 THEN 1 ELSE 0 END), 0)::bigint AS available_qty,
+                COALESCE(SUM(CASE WHEN fi.is_sold = 1 THEN 1 ELSE 0 END), 0)::bigint AS sold_qty,
+                COALESCE(SUM(fi.cost) FILTER (WHERE fi.is_sold = 0), 0)::float AS in_stock_cost
+            FROM gold.dim_product dp
+            LEFT JOIN gold.fact_inventory fi ON fi.product_key = dp.product_key
+            LEFT JOIN gold.dim_distribution_center dc ON dc.dc_key = fi.dc_key
+            {where_sql}
+            GROUP BY dp.product_key, dp.product_id, dp.name, dp.brand, dp.category
+            ORDER BY {order_sql}
+            LIMIT :lim
+            """,
+            params,
+        )
 
-    lowest_df = run_query(
-        f"""
-        SELECT
-            dp.product_id,
-            dp.name AS product_name,
-            dp.brand,
-            dp.category,
-            COALESCE(MAX(dc.name), 'No Inventory Units') AS distribution_center,
-            COALESCE(SUM(CASE WHEN fi.is_sold = 0 THEN 1 ELSE 0 END), 0)::bigint AS available_qty,
-            COALESCE(SUM(CASE WHEN fi.is_sold = 1 THEN 1 ELSE 0 END), 0)::bigint AS sold_qty,
-            COALESCE(SUM(fi.cost) FILTER (WHERE fi.is_sold = 0), 0)::float AS in_stock_cost
-        FROM gold.dim_product dp
-        LEFT JOIN gold.fact_inventory fi ON fi.product_key = dp.product_key
-        LEFT JOIN gold.dim_distribution_center dc ON dc.dc_key = fi.dc_key
-        {where_sql}
-        GROUP BY dp.product_key, dp.product_id, dp.name, dp.brand, dp.category
-        ORDER BY available_qty ASC, dp.product_id ASC
-        LIMIT :lim
-        """,
-        params,
-    )
+    highest_df = _fetch_extremes("Unassigned", "available_qty DESC, in_stock_cost DESC")
+    lowest_df = _fetch_extremes("No Inventory Units", "available_qty ASC, dp.product_id ASC")
 
     for frame in (highest_df, lowest_df):
         if not frame.empty:

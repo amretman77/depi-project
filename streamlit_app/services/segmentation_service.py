@@ -4,24 +4,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import sys
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_score
-import skops.io as sio
 import streamlit as st
 
-from streamlit_app.services.database import run_query
-from streamlit_app.utils.validation import validate_rfm_inputs
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SEGMENTATION_MODEL_PATH = (
-    PROJECT_ROOT
-    / "models/c:/Users/Ard Al Jood/OneDrive - Alexandria University/Desktop/Customer_Segmentation/notebooks/mlruns/1/models/m-083634a00aae48b6bf856d89b5332870/artifacts/model.skops"
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from depi_project.ml.runner import (  # noqa: E402
+    RFM_FEATURES,
+    SEGMENTATION_MODEL_PATH,
+    load_skops_model,
 )
-RFM_FEATURES = ["Recency", "Frequency", "Monetary"]
+from streamlit_app.services.database import run_query  # noqa: E402
+from streamlit_app.utils.validation import validate_rfm_inputs  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -39,12 +42,7 @@ class ClusterAssignmentResult:
 @st.cache_resource(show_spinner=False)
 def load_segmentation_pipeline():
     """Load the persisted K-Means RFM pipeline without retraining."""
-    if not SEGMENTATION_MODEL_PATH.exists():
-        raise FileNotFoundError(
-            f"Saved Customer Segmentation model not found at: {SEGMENTATION_MODEL_PATH}"
-        )
-    untrusted = sio.get_untrusted_types(file=SEGMENTATION_MODEL_PATH)
-    return sio.load(SEGMENTATION_MODEL_PATH, trusted=untrusted)
+    return load_skops_model(SEGMENTATION_MODEL_PATH)
 
 
 def _describe_cluster_from_stats(row: pd.Series, all_stats: pd.DataFrame) -> str:

@@ -45,6 +45,7 @@ RF_REVENUE_PATH = (
 LR_PROFIT_PATH = PROJECT_ROOT / "models" / "exported" / "lr_profit.joblib"
 RF_PROFIT_PATH = PROJECT_ROOT / "models" / "exported" / "rf_profit.joblib"
 PROFIT_METADATA_PATH = PROJECT_ROOT / "models" / "exported" / "profit_models_metadata.json"
+MLFLOW_DB_PATH = PROJECT_ROOT / "models" / "mlflow.db"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "reports" / "ml_predictions"
 
 CHURN_THRESHOLD = 0.491
@@ -81,7 +82,8 @@ FORECAST_FEATURES = [
 ]
 
 
-def _load_skops_model(path: Path):
+def load_skops_model(path: Path):
+    """Load a persisted skops model artifact from disk."""
     if not path.exists():
         raise FileNotFoundError(f"Saved model artifact not found at: {path}")
     untrusted = sio.get_untrusted_types(file=path)
@@ -191,7 +193,7 @@ def _build_churn_features(
     return feats.reset_index()[["user_id", *CHURN_FEATURES]]
 
 
-def _build_monthly_series(
+def build_monthly_series(
     orders: pd.DataFrame,
     order_items: pd.DataFrame,
     products: pd.DataFrame,
@@ -234,7 +236,8 @@ def _build_monthly_series(
     )
 
 
-def _add_forecast_lag_features(df: pd.DataFrame) -> pd.DataFrame:
+def add_forecast_lag_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add 1..3 month lags, 3-month rolling means, Month_Number, and Quarter."""
     out = df.copy()
     cols = ["Monthly_Revenue", "Monthly_Profit", "Monthly_Orders", "Monthly_Units_Sold"]
     for col in cols:
@@ -247,7 +250,8 @@ def _add_forecast_lag_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _cast_forecast_matrix(df: pd.DataFrame) -> pd.DataFrame:
+def build_forecast_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Select and cast the 18 forecasting feature columns with exact model dtypes."""
     X = df[FORECAST_FEATURES].copy()
     for col in FORECAST_FEATURES:
         if col in ("Month_Number", "Quarter"):
@@ -297,7 +301,7 @@ def run_ml_predictions(output_dir: Path | None = None) -> dict[str, Any]:
     churn_df.to_parquet(churn_out, index=False)
 
     # 2. Monthly Revenue & Profit Forecasting (backtest + next-month forecast)
-    monthly_full = _build_monthly_series(orders, order_items, products)
+    monthly_full = build_monthly_series(orders, order_items, products)
     ml_data = (
         monthly_full[
             (monthly_full["Month"] > "2019-01-01") & (monthly_full["Month"] < "2022-06-01")
@@ -305,16 +309,16 @@ def run_ml_predictions(output_dir: Path | None = None) -> dict[str, Any]:
         .copy()
         .reset_index(drop=True)
     )
-    ml_data = _add_forecast_lag_features(ml_data).dropna().reset_index(drop=True)
+    ml_data = add_forecast_lag_features(ml_data).dropna().reset_index(drop=True)
 
-    lr_rev = _load_skops_model(LR_REVENUE_PATH)
-    rf_rev = _load_skops_model(RF_REVENUE_PATH)
+    lr_rev = load_skops_model(LR_REVENUE_PATH)
+    rf_rev = load_skops_model(RF_REVENUE_PATH)
     lr_prof = joblib.load(LR_PROFIT_PATH)
     rf_prof = joblib.load(RF_PROFIT_PATH)
 
     split_index = int(len(ml_data) * 0.8)
     eval_df = ml_data.iloc[split_index:].copy()
-    X_eval = _cast_forecast_matrix(eval_df)
+    X_eval = build_forecast_dataframe(eval_df)
     eval_df["lr_revenue_pred"] = lr_rev.predict(X_eval)
     eval_df["rf_revenue_pred"] = rf_rev.predict(X_eval)
     eval_df["lr_profit_pred"] = lr_prof.predict(X_eval)
@@ -336,11 +340,11 @@ def run_ml_predictions(output_dir: Path | None = None) -> dict[str, Any]:
             }
         ]
     )
-    with_next = _add_forecast_lag_features(
+    with_next = add_forecast_lag_features(
         pd.concat([complete_months.tail(3), placeholder], ignore_index=True)
     )
     next_row = with_next.iloc[[-1]].copy()
-    X_next = _cast_forecast_matrix(next_row)
+    X_next = build_forecast_dataframe(next_row)
     next_forecast = {
         "target_month": next_month.strftime("%Y-%m"),
         "lr_revenue_pred": float(lr_rev.predict(X_next)[0]),
@@ -364,7 +368,7 @@ def run_ml_predictions(output_dir: Path | None = None) -> dict[str, Any]:
 
     # 3. Customer Segmentation batch inference
     rfm_df = _build_rfm_features(orders, order_items)
-    seg_pipe = _load_skops_model(SEGMENTATION_MODEL_PATH)
+    seg_pipe = load_skops_model(SEGMENTATION_MODEL_PATH)
     rfm_df["cluster_id"] = seg_pipe.predict(rfm_df[RFM_FEATURES])
     seg_out = out_dir / "segmentation_predictions.parquet"
     rfm_df.to_parquet(seg_out, index=False)

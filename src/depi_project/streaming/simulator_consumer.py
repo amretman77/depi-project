@@ -1,10 +1,10 @@
-"""Long-running Kafka Consumer for simulated events.
+"""Continuous Kafka Consumer for simulated events.
 
-Consumes exclusively from ``SIMULATOR_KAFKA_TOPIC`` under consumer group
-``SIMULATOR_KAFKA_GROUP`` so it never competes with Airflow's batch consumer
-on ``thelook.events``. Reuses ``consumer.py`` dimension matching and hourly
-aggregation logic while tracking Sent -> Consumed -> Processed lifecycle states
-and deduplicating on ``message_id``.
+Listens exclusively to ``SIMULATOR_KAFKA_TOPIC`` under consumer group
+``SIMULATOR_KAFKA_GROUP`` (completely isolated from the original Airflow Kafka
+pipeline). Tracks Sent -> Consumed -> Processed lifecycle states, preserves
+historical and streaming timestamps, deduplicates on ``message_id``, and writes
+hourly counts to ``stream.kafka_simulator_hourly``.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import time
 from typing import Any, Callable
 
 from kafka import KafkaConsumer
+import pandas as pd
 from sqlalchemy import bindparam, text
 
 from depi_project.dbconnection.connection import get_engine
@@ -30,11 +31,7 @@ from depi_project.streaming.common import (
     SIM_RUNS,
     STATE,
     ensure_simulator_objects,
-)
-from depi_project.streaming.consumer import (
-    load_gold_dimensions,
-    transform_events_to_hourly_rows,
-    upsert_hourly_aggregates,
+    run_with_deadlock_retry,
 )
 from depi_project.streaming.simulator_state import record_heartbeat
 
@@ -45,6 +42,17 @@ logging.basicConfig(
 logger = logging.getLogger("simulator_consumer")
 
 SIM_CONSUMER_STATE_NAME = "simulator_consumer"
+
+UPSERT_SIM_AGG = text(f"""
+    INSERT INTO {SIM_AGG}
+        (date_key, hour, event_profile_key, event_count)
+    VALUES
+        (:date_key, :hour, :event_profile_key, :event_count)
+    ON CONFLICT (date_key, hour, event_profile_key)
+    DO UPDATE SET
+        event_count = {SIM_AGG}.event_count + EXCLUDED.event_count,
+        last_updated_at = NOW()
+""")
 
 
 def create_simulator_consumer(
@@ -63,8 +71,86 @@ def create_simulator_consumer(
     )
 
 
+def load_gold_dimensions(engine) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load gold.dim_date and gold.dim_event_profile lookup tables."""
+    with engine.connect() as conn:
+        dim_date = pd.read_sql(
+            text("SELECT date_key, full_date FROM gold.dim_date"),
+            conn,
+        )
+        dim_profile = pd.read_sql(
+            text("""
+                SELECT
+                    event_profile_key,
+                    event_type,
+                    browser,
+                    traffic_source
+                FROM gold.dim_event_profile
+            """),
+            conn,
+        )
+    return dim_date, dim_profile
+
+
+def transform_events_to_hourly_rows(
+    values: list[dict[str, Any]],
+    dim_date: pd.DataFrame,
+    dim_profile: pd.DataFrame,
+) -> list[dict[str, int]]:
+    """Validate simulated events against Gold dimensions and aggregate hourly counts."""
+    if not values:
+        return []
+
+    df = pd.DataFrame(values)
+    for col in ("event_type", "browser", "traffic_source"):
+        if col not in df.columns:
+            df[col] = "Unknown"
+        df[col] = df[col].fillna("Unknown")
+
+    ts_col = "event_timestamp" if "event_timestamp" in df.columns else "created_at"
+    df["created_at"] = pd.to_datetime(df[ts_col], utc=True)
+    df["event_date"] = df["created_at"].dt.date
+    df["hour"] = df["created_at"].dt.hour
+
+    df = df.merge(
+        dim_date,
+        left_on="event_date",
+        right_on="full_date",
+        how="left",
+        validate="many_to_one",
+    )
+    df = df.merge(
+        dim_profile,
+        on=["event_type", "browser", "traffic_source"],
+        how="left",
+        validate="many_to_one",
+        suffixes=("", "_dim"),
+    )
+
+    if df["date_key"].isna().any():
+        raise ValueError("Some events have no matching date_key")
+    if df["event_profile_key"].isna().any():
+        raise ValueError("Some events have no matching event_profile_key")
+
+    agg = (
+        df.groupby(["date_key", "hour", "event_profile_key"])
+        .size()
+        .reset_index(name="event_count")
+    )
+
+    return [
+        {
+            "date_key": int(r.date_key),
+            "hour": int(r.hour),
+            "event_profile_key": int(r.event_profile_key),
+            "event_count": int(r.event_count),
+        }
+        for r in agg.itertuples()
+    ]
+
+
 class SimulatorConsumerService:
-    """Continuous Kafka consumer that tracks Consumed vs Processed and deduplicates."""
+    """Continuous Kafka consumer tracking Consumed vs Processed with deduplication."""
 
     def __init__(
         self,
@@ -136,23 +222,52 @@ class SimulatorConsumerService:
 
     def _mark_consumed(self, items: list[dict[str, Any]]) -> set[str]:
         """Record message receipt ('consumed') and return already-processed message_ids."""
-        msg_ids = [item["message_id"] for item in items]
+        ordered_items = sorted(items, key=lambda item: item["message_id"])
+        msg_ids = [item["message_id"] for item in ordered_items]
         if not msg_ids:
             return set()
 
-        with self.engine.begin() as conn:
-            existing_rows = conn.execute(
-                text(f"""
-                    SELECT message_id, status
-                    FROM {SIM_MESSAGES}
-                    WHERE message_id IN :ids
-                """).bindparams(bindparam("ids", expanding=True)),
-                {"ids": msg_ids},
-            ).fetchall()
+        select_status_sql = text(f"""
+            SELECT message_id, status
+            FROM {SIM_MESSAGES}
+            WHERE message_id IN :ids
+        """).bindparams(bindparam("ids", expanding=True))
+        update_consumed_sql = text(f"""
+            UPDATE {SIM_MESSAGES}
+            SET status = 'consumed',
+                consumed_at = COALESCE(consumed_at, NOW()),
+                kafka_partition = :part,
+                kafka_offset = :off
+            WHERE message_id = :mid AND status = 'sent'
+        """)
+        insert_consumed_sql = text(f"""
+            INSERT INTO {SIM_MESSAGES} (
+                message_id, simulation_id, event_id,
+                event_timestamp, event_created_at,
+                event_type, browser, traffic_source,
+                kafka_topic, kafka_partition, kafka_offset,
+                status, published_at, sent_at, consumed_at
+            ) VALUES (
+                :mid, :sid, :eid,
+                :ets, :ets,
+                :etype, :browser, :tsrc,
+                :topic, :part, :off,
+                'consumed', COALESCE(:pub_at, NOW()), COALESCE(:pub_at, NOW()), NOW()
+            )
+            ON CONFLICT (message_id) DO NOTHING
+        """)
+        update_run_consumed_sql = text(f"""
+            UPDATE {SIM_RUNS}
+            SET consumed_count = consumed_count + :delta, updated_at = NOW()
+            WHERE simulation_id = :sid
+        """)
+
+        def _tx(conn) -> set[str]:
+            existing_rows = conn.execute(select_status_sql, {"ids": msg_ids}).fetchall()
             status_by_id = {r[0]: r[1] for r in existing_rows}
 
             newly_consumed_by_sim: dict[str, int] = {}
-            for item in items:
+            for item in ordered_items:
                 mid = item["message_id"]
                 sim_id = item.get("simulation_id")
                 cur_status = status_by_id.get(mid)
@@ -160,65 +275,46 @@ class SimulatorConsumerService:
                 if cur_status == "processed":
                     continue
                 if cur_status == "sent":
-                    conn.execute(
-                        text(f"""
-                            UPDATE {SIM_MESSAGES}
-                            SET status = 'consumed',
-                                consumed_at = COALESCE(consumed_at, NOW()),
-                                kafka_partition = :part,
-                                kafka_offset = :off
-                            WHERE message_id = :mid AND status = 'sent'
-                        """),
+                    res = conn.execute(
+                        update_consumed_sql,
                         {"mid": mid, "part": item["partition"], "off": item["offset"]},
                     )
-                    if sim_id:
+                    if (res.rowcount or 0) > 0 and sim_id:
                         newly_consumed_by_sim[sim_id] = newly_consumed_by_sim.get(sim_id, 0) + 1
                 elif cur_status is None and sim_id:
                     payload = item["payload"]
-                    conn.execute(
-                        text(f"""
-                            INSERT INTO {SIM_MESSAGES} (
-                                message_id, simulation_id, event_id, event_created_at,
-                                event_type, browser, traffic_source,
-                                kafka_topic, kafka_partition, kafka_offset,
-                                status, sent_at, consumed_at
-                            ) VALUES (
-                                :mid, :sid, :eid, :ets,
-                                :etype, :browser, :tsrc,
-                                :topic, :part, :off,
-                                'consumed', NOW(), NOW()
-                            )
-                            ON CONFLICT (message_id) DO NOTHING
-                        """),
+                    event_ts = payload.get("event_timestamp") or payload.get("created_at")
+                    published_at = payload.get("published_at")
+                    res = conn.execute(
+                        insert_consumed_sql,
                         {
                             "mid": mid,
                             "sid": sim_id,
                             "eid": item["event_id"],
-                            "ets": payload.get("created_at"),
+                            "ets": event_ts,
                             "etype": payload.get("event_type"),
                             "browser": payload.get("browser"),
                             "tsrc": payload.get("traffic_source"),
                             "topic": item["topic"],
                             "part": item["partition"],
                             "off": item["offset"],
+                            "pub_at": published_at,
                         },
                     )
-                    newly_consumed_by_sim[sim_id] = newly_consumed_by_sim.get(sim_id, 0) + 1
+                    if (res.rowcount or 0) > 0:
+                        newly_consumed_by_sim[sim_id] = newly_consumed_by_sim.get(sim_id, 0) + 1
 
-            for sim_id, delta in newly_consumed_by_sim.items():
-                conn.execute(
-                    text(f"""
-                        UPDATE {SIM_RUNS}
-                        SET consumed_count = consumed_count + :delta, updated_at = NOW()
-                        WHERE simulation_id = :sid
-                    """),
-                    {"delta": delta, "sid": sim_id},
-                )
+            for sim_id, delta in sorted(newly_consumed_by_sim.items()):
+                conn.execute(update_run_consumed_sql, {"delta": delta, "sid": sim_id})
 
-        return {mid for mid, st in status_by_id.items() if st == "processed"}
+            return {mid for mid, st in status_by_id.items() if st == "processed"}
 
-    def _process_and_commit_batch(self, items: list[dict[str, Any]], dim_date, dim_profile) -> tuple[int, int]:
-        """Transform, deduplicate, aggregate into stream.kafka_simulator_hourly, and mark processed."""
+        return run_with_deadlock_retry(self.engine, _tx)
+
+    def _process_and_commit_batch(
+        self, items: list[dict[str, Any]], dim_date, dim_profile
+    ) -> tuple[int, int]:
+        """Validate, aggregate into stream.kafka_simulator_hourly, and mark processed."""
         if not items:
             return 0, 0
 
@@ -232,87 +328,90 @@ class SimulatorConsumerService:
                 dim_date=dim_date,
                 dim_profile=dim_profile,
             )
-            valid_items = items
+            valid_items = list(items)
         except Exception:
-            # Isolate bad records per-message so valid messages still succeed
-            rows_acc: list[dict[str, int]] = []
+            rows = []
             for item in items:
                 try:
-                    item_rows = transform_events_to_hourly_rows(
-                        [item["payload"]],
-                        dim_date=dim_date,
-                        dim_profile=dim_profile,
+                    rows.extend(
+                        transform_events_to_hourly_rows(
+                            [item["payload"]],
+                            dim_date=dim_date,
+                            dim_profile=dim_profile,
+                        )
                     )
-                    rows_acc.extend(item_rows)
                     valid_items.append(item)
                 except Exception as item_exc:
                     failed_items.append((item, str(item_exc)))
-            rows = rows_acc
 
-        processed_by_sim: dict[str, int] = {}
-        failed_by_sim: dict[str, int] = {}
+        ordered_rows = sorted(
+            rows,
+            key=lambda r: (r["date_key"], r["hour"], r["event_profile_key"]),
+        )
+        ordered_valid = sorted(valid_items, key=lambda item: item["message_id"])
+        ordered_failed = sorted(failed_items, key=lambda pair: pair[0]["message_id"])
 
-        with self.engine.begin() as conn:
-            if rows:
-                upsert_hourly_aggregates(conn, rows, target_table=SIM_AGG)
+        mark_processed_sql = text(f"""
+            UPDATE {SIM_MESSAGES}
+            SET status = 'processed', processed_at = NOW()
+            WHERE message_id = :mid AND status <> 'processed'
+        """)
+        mark_failed_sql = text(f"""
+            UPDATE {SIM_MESSAGES}
+            SET status = 'failed', error_message = :err
+            WHERE message_id = :mid AND status <> 'processed'
+        """)
+        inc_processed_sql = text(f"""
+            UPDATE {SIM_RUNS}
+            SET processed_count = processed_count + :delta, updated_at = NOW()
+            WHERE simulation_id = :sid
+        """)
+        inc_failed_sql = text(f"""
+            UPDATE {SIM_RUNS}
+            SET failed_count = failed_count + :delta, updated_at = NOW()
+            WHERE simulation_id = :sid
+        """)
+        upsert_state_sql = text(f"""
+            INSERT INTO {STATE} (name, last_offset)
+            VALUES (:name, :off)
+            ON CONFLICT (name)
+            DO UPDATE SET last_offset = EXCLUDED.last_offset
+        """)
 
-            for item in valid_items:
-                res = conn.execute(
-                    text(f"""
-                        UPDATE {SIM_MESSAGES}
-                        SET status = 'processed', processed_at = NOW()
-                        WHERE message_id = :mid AND status <> 'processed'
-                    """),
-                    {"mid": item["message_id"]},
-                )
+        def _tx(conn) -> None:
+            processed_by_sim: dict[str, int] = {}
+            failed_by_sim: dict[str, int] = {}
+
+            if ordered_rows:
+                conn.execute(UPSERT_SIM_AGG, ordered_rows)
+
+            for item in ordered_valid:
+                res = conn.execute(mark_processed_sql, {"mid": item["message_id"]})
                 if (res.rowcount or 0) > 0 and item.get("simulation_id"):
                     sid = item["simulation_id"]
                     processed_by_sim[sid] = processed_by_sim.get(sid, 0) + 1
 
-            for item, err in failed_items:
+            for item, err in ordered_failed:
                 res = conn.execute(
-                    text(f"""
-                        UPDATE {SIM_MESSAGES}
-                        SET status = 'failed', error_message = :err
-                        WHERE message_id = :mid AND status <> 'processed'
-                    """),
-                    {"mid": item["message_id"], "err": err[:500]},
+                    mark_failed_sql, {"mid": item["message_id"], "err": err[:500]}
                 )
                 if (res.rowcount or 0) > 0 and item.get("simulation_id"):
                     sid = item["simulation_id"]
                     failed_by_sim[sid] = failed_by_sim.get(sid, 0) + 1
 
-            for sid, delta in processed_by_sim.items():
-                conn.execute(
-                    text(f"""
-                        UPDATE {SIM_RUNS}
-                        SET processed_count = processed_count + :delta, updated_at = NOW()
-                        WHERE simulation_id = :sid
-                    """),
-                    {"delta": delta, "sid": sid},
-                )
+            for sid, delta in sorted(processed_by_sim.items()):
+                conn.execute(inc_processed_sql, {"delta": delta, "sid": sid})
 
-            for sid, delta in failed_by_sim.items():
-                conn.execute(
-                    text(f"""
-                        UPDATE {SIM_RUNS}
-                        SET failed_count = failed_count + :delta, updated_at = NOW()
-                        WHERE simulation_id = :sid
-                    """),
-                    {"delta": delta, "sid": sid},
-                )
+            for sid, delta in sorted(failed_by_sim.items()):
+                conn.execute(inc_failed_sql, {"delta": delta, "sid": sid})
 
             conn.execute(
-                text(f"""
-                    INSERT INTO {STATE} (name, last_offset)
-                    VALUES (:name, :off)
-                    ON CONFLICT (name)
-                    DO UPDATE SET last_offset = EXCLUDED.last_offset
-                """),
+                upsert_state_sql,
                 {"name": SIM_CONSUMER_STATE_NAME, "off": max_offset},
             )
 
-        return len(valid_items), len(failed_items)
+        run_with_deadlock_retry(self.engine, _tx)
+        return len(ordered_valid), len(ordered_failed)
 
     def run_once(self) -> dict[str, Any]:
         """Poll Kafka once, record consumed state, deduplicate, process, and commit offsets."""
@@ -337,13 +436,12 @@ class SimulatorConsumerService:
         else:
             processed_count, failed_count = 0, 0
 
-        # Commit Kafka offsets only after the PostgreSQL transaction succeeded
         consumer.commit()
         record_heartbeat(
             self.engine,
             "simulator_consumer",
             status="online",
-            details=f"last_batch_processed={processed_count}",
+            details=f"processed={processed_count}",
         )
         return {
             "action": "processed",

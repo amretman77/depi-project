@@ -22,7 +22,6 @@ DBT_RUN_RESULTS_PATH = (
     PROJECT_ROOT / "depi_dbt" / "depi_analytics_new" / "target" / "run_results.json"
 )
 PARQUET_DIR = PROJECT_ROOT / "cleaned_data"
-VALIDATION_REPORTS_DIR = PROJECT_ROOT / "validation" / "reports"
 
 AIRFLOW_BASE_URL = os.getenv("AIRFLOW_API_URL", "http://localhost:8080")
 DAG_ID = "depi_notebooks_to_silver"
@@ -72,7 +71,6 @@ def parse_airflow_local_logs() -> tuple[pd.DataFrame, pd.DataFrame]:
         tasks_total = 0
         tasks_success = 0
         tasks_failed = 0
-        tasks_other = 0
         latest_end: str | None = None
 
         for task_dir in sorted(run_dir.glob("task_id=*")):
@@ -102,8 +100,6 @@ def parse_airflow_local_logs() -> tuple[pd.DataFrame, pd.DataFrame]:
                 tasks_success += 1
             elif status == "FAILED":
                 tasks_failed += 1
-            else:
-                tasks_other += 1
 
             task_rows.append(
                 {

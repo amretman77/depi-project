@@ -286,17 +286,20 @@ class TestStreamlitPagesRender:
         get_inventory_filter_options.clear()
 
     def test_realtime_page_controls_and_error_handling(self):
-        at = AppTest.from_file(str(PAGES_DIR / "08_Real_Time_Activity.py"), default_timeout=20)
-        at.run()
+        with patch(
+            "streamlit_app.services.simulator_service.ensure_simulator_objects",
+            side_effect=AssertionError("DDL must not run during Streamlit page render"),
+        ):
+            at = AppTest.from_file(str(PAGES_DIR / "08_Real_Time_Activity.py"), default_timeout=20)
+            at.run()
         assert not at.exception
-        # Radio mode selector + 5 control buttons (Start, Pause, Resume, Stop, Apply Rate)
-        assert len(at.radio) >= 1
-        assert len(at.button) >= 5
+        # 4 continuous streaming controls: Start, Pause, Resume, Stop
+        assert len(at.button) >= 4
 
         from streamlit_app.services.database import DatabaseQueryError
 
         with patch(
-            "streamlit_app.services.simulator_service.ensure_simulator_objects",
+            "streamlit_app.services.simulator_service.get_db_engine",
             side_effect=DatabaseQueryError("db unreachable"),
         ):
             at_err = AppTest.from_file(

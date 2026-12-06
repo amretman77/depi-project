@@ -6,35 +6,27 @@ from dataclasses import dataclass
 from pathlib import Path
 import pickle
 import sqlite3
+import sys
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 
-from streamlit_app.services.database import run_query
-from streamlit_app.utils.validation import validate_churn_inputs
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CHURN_MODEL_PATH = (
-    PROJECT_ROOT
-    / "models/c:/Users/Ard Al Jood/OneDrive - Alexandria University/Desktop/Customer_Segmentation/notebooks/mlruns/4/models/m-90bf6a3baec64e349e141af4d3223bd3/artifacts/model.pkl"
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from depi_project.ml.runner import (  # noqa: E402
+    CHURN_FEATURES,
+    CHURN_MODEL_PATH,
+    CHURN_THRESHOLD,
+    MLFLOW_DB_PATH,
 )
-MLFLOW_DB_PATH = PROJECT_ROOT / "models" / "mlflow.db"
+from streamlit_app.services.database import run_query  # noqa: E402
+from streamlit_app.utils.validation import validate_churn_inputs  # noqa: E402
+
 CHURN_RUN_ID = "2bd7d7551cea428a9b4e7201b97be77c"
-
-CHURN_FEATURES = [
-    "Recency",
-    "Total_Orders",
-    "Total_Items",
-    "Total_Spent",
-    "Avg_Order_Value",
-    "Category_Diversity",
-    "Avg_Purchase_Gap",
-    "Account_Age",
-]
-
-# Preserved decision threshold specified for Customer Churn Intelligence
-CHURN_THRESHOLD = 0.491
 
 
 @dataclass(frozen=True)

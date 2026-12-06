@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from streamlit_app.services.database import run_query, run_scalar
+from streamlit_app.services.database import add_in_clause, run_query, run_scalar
 
 NUMERIC_PG_TYPES = {
     "smallint",
@@ -389,13 +389,7 @@ def query_gold_explorer(
                     where_clauses.append(f"{q_col} <= :{p_key}")
                     params[p_key] = spec["max"]
                 if spec.get("values"):
-                    vals = list(spec["values"])
-                    placeholders = []
-                    for v_idx, v in enumerate(vals):
-                        p_key = f"f_in_{idx}_{v_idx}"
-                        params[p_key] = v
-                        placeholders.append(f":{p_key}")
-                    where_clauses.append(f"{q_col} IN ({', '.join(placeholders)})")
+                    add_in_clause(where_clauses, params, q_col, list(spec["values"]), f"f_in_{idx}")
                 if spec.get("contains"):
                     p_key = f"f_like_{idx}"
                     params[p_key] = f"%{spec['contains']}%"
@@ -518,13 +512,7 @@ def _build_bi_where(
         ("dp.brand", brands, "brand"),
         ("fs.status", statuses, "status"),
     ]:
-        if vals:
-            phs = []
-            for i, v in enumerate(vals):
-                k = f"{prefix}_{i}"
-                params[k] = v
-                phs.append(f":{k}")
-            clauses.append(f"{col} IN ({', '.join(phs)})")
+        add_in_clause(clauses, params, col, vals, prefix)
 
     return "WHERE " + " AND ".join(clauses), params
 

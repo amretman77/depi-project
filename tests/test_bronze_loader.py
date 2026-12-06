@@ -1,9 +1,8 @@
 """Tests for depi_project.etl.bronze.loader module."""
 
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
-import pytest
 
 from depi_project.etl.bronze.loader import load_table
 

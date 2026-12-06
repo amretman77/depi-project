@@ -81,3 +81,21 @@ def run_scalar(sql: str, params: dict[str, Any] | None = None) -> Any:
         raise DatabaseQueryError(f"PostgreSQL scalar query failed: {exc}") from exc
     except Exception as exc:
         raise DatabaseQueryError(f"Unexpected database error: {exc}") from exc
+
+
+def add_in_clause(
+    clauses: list[str],
+    params: dict[str, Any],
+    column: str,
+    values: list[Any] | tuple[Any, ...] | None,
+    prefix: str,
+) -> None:
+    """Append a parameterized ``column IN (...)`` condition when values are non-empty."""
+    if not values:
+        return
+    placeholders = []
+    for idx, val in enumerate(values):
+        key = f"{prefix}_{idx}"
+        params[key] = val
+        placeholders.append(f":{key}")
+    clauses.append(f"{column} IN ({', '.join(placeholders)})")
