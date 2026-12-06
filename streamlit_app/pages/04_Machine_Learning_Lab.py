@@ -32,7 +32,6 @@ from streamlit_app.components.prediction_cards import (  # noqa: E402
 )
 from streamlit_app.components.tables import render_data_table  # noqa: E402
 from streamlit_app.services.churn_service import (  # noqa: E402
-    CHURN_THRESHOLD,
     get_churn_model_metadata,
     load_sample_customers_for_churn,
     predict_churn,
@@ -76,33 +75,34 @@ tab_churn, tab_forecast, tab_seg = st.tabs(
 # =============================================================================
 with tab_churn:
     churn_meta = get_churn_model_metadata()
-    mlflow_m = churn_meta.get("mlflow_metrics", {})
+    active_threshold = float(churn_meta["threshold"])
     nb_eval = churn_meta["notebook_eval"]
+    cv_m = churn_meta.get("cv_metrics", {})
 
     render_kpi_row(
         [
             {
                 "label": "Active Pipeline",
                 "value": "Logistic Regression",
-                "delta": "Median Imputer (+indicator) + StandardScaler",
+                "delta": "Median Imputer + StandardScaler (balanced)",
                 "accent": "cyan",
             },
             {
                 "label": "Decision Threshold",
-                "value": f"{CHURN_THRESHOLD:.3f}",
-                "delta": "Preserved production cutoff",
+                "value": f"{active_threshold:.3f}",
+                "delta": "Loaded from model metadata (OOF Youden J)",
                 "accent": "violet",
             },
             {
                 "label": "Test ROC-AUC · PR-AUC",
                 "value": f"{nb_eval['roc_auc']:.4f} · {nb_eval['pr_auc']:.4f}",
-                "delta": f"MLflow run {churn_meta['mlflow_run_id'][:8]}",
+                "delta": f"5-fold CV ROC-AUC {cv_m.get('roc_auc_mean', 0.5895):.4f}",
                 "accent": "emerald",
             },
             {
                 "label": "Balanced Accuracy",
                 "value": f"{nb_eval['balanced_accuracy']:.4f}",
-                "delta": f"{nb_eval['train_customers']:,} cohort customers",
+                "delta": f"{nb_eval['train_customers']:,} cohort customers ({nb_eval['base_churn_rate']:.1%} churn)",
                 "accent": "amber",
             },
         ]
@@ -235,7 +235,7 @@ with tab_churn:
             )
 
     with col_result:
-        render_section_header("Inference Result", f"Threshold = {CHURN_THRESHOLD:.3f}")
+        render_section_header("Inference Result", f"Threshold = {active_threshold:.3f}")
         try:
             aov_arg = float(manual_aov) if override_aov else None
             gap_arg = None if missing_gap else float(avg_purchase_gap)
@@ -273,13 +273,14 @@ with tab_churn:
         st.markdown(
             f"""
             - **Artifact Path:** `{churn_meta['artifact_path']}`
-            - **MLflow Run ID:** `{churn_meta['mlflow_run_id']}` (`TheLook_Churn_Prediction`)
+            - **Metadata Path:** `{churn_meta['metadata_path']}`
             - **Pipeline Steps:** `{' -> '.join(churn_meta['pipeline_steps'])}`
-            - **Decision Threshold Note:** {churn_meta['notebook_threshold_note']}
-            - **Logged MLflow Test Metrics (threshold-independent & default 0.5):**
-              Accuracy `{mlflow_m.get('accuracy', 0):.4f}`, Precision `{mlflow_m.get('precision', 0):.4f}`,
-              Recall `{mlflow_m.get('recall', 0):.4f}`, F1 `{mlflow_m.get('f1_score', 0):.4f}`,
-              ROC-AUC `{mlflow_m.get('roc_auc', 0):.4f}`
+            - **Decision Threshold:** {churn_meta['notebook_threshold_note']}
+            - **Held-Out Test Metrics (@ threshold {active_threshold:.3f}):**
+              Accuracy `{nb_eval.get('accuracy', 0):.4f}`, Balanced Accuracy `{nb_eval.get('balanced_accuracy', 0):.4f}`,
+              Precision `{nb_eval.get('precision', 0):.4f}`, Recall `{nb_eval.get('recall', 0):.4f}`,
+              F1 `{nb_eval.get('f1_score', 0):.4f}`, ROC-AUC `{nb_eval.get('roc_auc', 0):.4f}`,
+              PR-AUC `{nb_eval.get('pr_auc', 0):.4f}`
             """
         )
 

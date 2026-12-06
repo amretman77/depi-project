@@ -26,7 +26,9 @@ from depi_project.etl.gold import load_ml_datasets
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-CHURN_MODEL_PATH = (
+CHURN_MODEL_PATH = PROJECT_ROOT / "models" / "exported" / "lr_churn.joblib"
+CHURN_METADATA_PATH = PROJECT_ROOT / "models" / "exported" / "churn_model_metadata.json"
+LEGACY_CHURN_MODEL_PATH = (
     PROJECT_ROOT
     / "models/c:/Users/Ard Al Jood/OneDrive - Alexandria University/Desktop/Customer_Segmentation/notebooks/mlruns/4/models/m-90bf6a3baec64e349e141af4d3223bd3/artifacts/model.pkl"
 )
@@ -48,7 +50,16 @@ PROFIT_METADATA_PATH = PROJECT_ROOT / "models" / "exported" / "profit_models_met
 MLFLOW_DB_PATH = PROJECT_ROOT / "models" / "mlflow.db"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "reports" / "ml_predictions"
 
-CHURN_THRESHOLD = 0.491
+def get_churn_threshold(metadata_path: Path = CHURN_METADATA_PATH) -> float:
+    """Load the validation-derived churn decision threshold from model metadata."""
+    if metadata_path.exists():
+        meta = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if "decision_threshold" in meta:
+            return float(meta["decision_threshold"])
+    return 0.476
+
+
+CHURN_THRESHOLD = get_churn_threshold()
 CHURN_FEATURES = [
     "Recency",
     "Total_Orders",
@@ -93,6 +104,8 @@ def load_skops_model(path: Path):
 def _load_churn_model(path: Path = CHURN_MODEL_PATH):
     if not path.exists():
         raise FileNotFoundError(f"Saved Customer Churn model artifact not found at: {path}")
+    if path.suffix == ".joblib":
+        return joblib.load(path)
     with open(path, "rb") as f:
         return pickle.load(f)
 
@@ -294,9 +307,10 @@ def run_ml_predictions(output_dir: Path | None = None) -> dict[str, Any]:
     # 1. Customer Churn batch inference
     churn_df = _build_churn_features(users, orders, order_items, products)
     churn_model = _load_churn_model()
+    threshold = get_churn_threshold()
     churn_probs = churn_model.predict_proba(churn_df[CHURN_FEATURES])[:, 1]
     churn_df["churn_probability"] = churn_probs
-    churn_df["predicted_churn"] = (churn_probs >= CHURN_THRESHOLD).astype(int)
+    churn_df["predicted_churn"] = (churn_probs >= threshold).astype(int)
     churn_out = out_dir / "churn_predictions.parquet"
     churn_df.to_parquet(churn_out, index=False)
 
@@ -390,7 +404,7 @@ def run_ml_predictions(output_dir: Path | None = None) -> dict[str, Any]:
             "customers_scored": int(len(churn_df)),
             "predicted_churned": int(churn_df["predicted_churn"].sum()),
             "predicted_churn_rate": float(churn_df["predicted_churn"].mean()),
-            "threshold": CHURN_THRESHOLD,
+            "threshold": threshold,
             "output_path": str(churn_out),
         },
         "forecasting": {

@@ -19,7 +19,7 @@ from streamlit_app.services.airflow_service import (
 )
 from streamlit_app.services.churn_service import (
     CHURN_FEATURES,
-    CHURN_THRESHOLD,
+    get_churn_model_metadata,
     load_churn_model,
     predict_churn,
 )
@@ -103,8 +103,10 @@ class TestValidation:
 class TestMLInferenceAndParity:
     def test_churn_model_loads_and_preserves_threshold_and_features(self):
         model = load_churn_model()
+        meta = get_churn_model_metadata()
+        expected_threshold = float(meta["threshold"])
         assert list(model.feature_names_in_) == CHURN_FEATURES
-        assert CHURN_THRESHOLD == pytest.approx(0.491)
+        assert 0.0 < expected_threshold < 1.0
 
         res = predict_churn(
             recency=45,
@@ -116,10 +118,35 @@ class TestMLInferenceAndParity:
             avg_purchase_gap=None,
             account_age=120,
         )
-        assert res.threshold == pytest.approx(0.491)
+        assert res.threshold == pytest.approx(expected_threshold)
         assert 0.0 <= res.churn_probability <= 1.0
         assert res.churn_probability + res.active_probability == pytest.approx(1.0)
-        assert res.predicted_class == (1 if res.churn_probability >= 0.491 else 0)
+        assert res.predicted_class == (1 if res.churn_probability >= expected_threshold else 0)
+
+        # Frequent recent customer should have lower churn risk than an old inactive customer
+        recent_freq = predict_churn(
+            recency=10,
+            total_orders=4,
+            total_items=8,
+            total_spent=480.0,
+            avg_order_value=None,
+            category_diversity=4,
+            avg_purchase_gap=60.0,
+            account_age=300,
+        )
+        old_lapsed = predict_churn(
+            recency=500,
+            total_orders=1,
+            total_items=1,
+            total_spent=45.0,
+            avg_order_value=None,
+            category_diversity=1,
+            avg_purchase_gap=None,
+            account_age=700,
+        )
+        assert recent_freq.churn_probability < old_lapsed.churn_probability
+        assert recent_freq.predicted_label == "ACTIVE"
+        assert old_lapsed.predicted_label == "CHURNED"
 
     def test_forecast_models_match_notebook_backtest(self):
         models = load_forecast_models()

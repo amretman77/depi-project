@@ -52,7 +52,7 @@ class TestRunMlPredictions:
 
         assert summary["churn"]["customers_scored"] > 0
         assert 0.0 <= summary["churn"]["predicted_churn_rate"] <= 1.0
-        assert summary["churn"]["threshold"] == pytest.approx(0.491)
+        assert summary["churn"]["threshold"] == pytest.approx(runner.get_churn_threshold())
 
         assert summary["forecasting"]["backtest_months"] == 8
         nfc = summary["forecasting"]["next_month_forecast"]

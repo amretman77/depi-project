@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import pickle
 import sqlite3
 import sys
 from typing import Any
 
+import joblib
 import pandas as pd
 import streamlit as st
 
@@ -19,9 +21,11 @@ if str(SRC_DIR) not in sys.path:
 
 from depi_project.ml.runner import (  # noqa: E402
     CHURN_FEATURES,
+    CHURN_METADATA_PATH,
     CHURN_MODEL_PATH,
     CHURN_THRESHOLD,
     MLFLOW_DB_PATH,
+    get_churn_threshold,
 )
 from streamlit_app.services.database import run_query  # noqa: E402
 from streamlit_app.utils.validation import validate_churn_inputs  # noqa: E402
@@ -48,13 +52,19 @@ def load_churn_model():
         raise FileNotFoundError(
             f"Saved Customer Churn model artifact not found at: {CHURN_MODEL_PATH}"
         )
+    if CHURN_MODEL_PATH.suffix == ".joblib":
+        return joblib.load(CHURN_MODEL_PATH)
     with open(CHURN_MODEL_PATH, "rb") as f:
         return pickle.load(f)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
 def get_churn_model_metadata() -> dict[str, Any]:
-    """Read logged evaluation metrics and model metadata from models/mlflow.db."""
+    """Read evaluation metrics and threshold configuration from exported churn metadata."""
+    saved_meta: dict[str, Any] = {}
+    if CHURN_METADATA_PATH.exists():
+        saved_meta = json.loads(CHURN_METADATA_PATH.read_text(encoding="utf-8"))
+
     mlflow_metrics: dict[str, float] = {}
     if MLFLOW_DB_PATH.exists():
         conn = sqlite3.connect(MLFLOW_DB_PATH)
@@ -67,27 +77,47 @@ def get_churn_model_metadata() -> dict[str, Any]:
         finally:
             conn.close()
 
+    threshold = float(saved_meta.get("decision_threshold", get_churn_threshold()))
+    dataset_meta = saved_meta.get("dataset", {})
+    test_meta = saved_meta.get("test_metrics", {})
+    cv_meta = saved_meta.get("cv_metrics", {})
+
     return {
-        "model_name": "Logistic Regression Pipeline",
-        "pipeline_steps": [
-            "SimpleImputer(strategy='median', add_indicator=True)",
-            "StandardScaler()",
-            "LogisticRegression(max_iter=1000, class_weight='balanced')",
-        ],
-        "threshold": CHURN_THRESHOLD,
-        "notebook_threshold_note": (
-            "Configured production threshold is 0.491 (latest notebook cell re-run on Gold printed 0.501)."
+        "model_name": saved_meta.get("model_name", "Logistic Regression Pipeline"),
+        "pipeline_steps": saved_meta.get(
+            "pipeline_steps",
+            [
+                "SimpleImputer(strategy='median', add_indicator=False)",
+                "StandardScaler()",
+                "LogisticRegression(max_iter=1000, class_weight='balanced', random_state=42)",
+            ],
         ),
-        "features": list(CHURN_FEATURES),
+        "threshold": threshold,
+        "threshold_method": saved_meta.get(
+            "threshold_method",
+            "Youden's J (argmax(TPR - FPR)) on 5-fold OOF validation probabilities",
+        ),
+        "notebook_threshold_note": (
+            f"Loaded from model configuration ({CHURN_METADATA_PATH.name}): "
+            f"{threshold:.3f} via {saved_meta.get('threshold_method', 'Youden J on 5-fold OOF')}."
+        ),
+        "features": list(saved_meta.get("features", CHURN_FEATURES)),
         "artifact_path": str(CHURN_MODEL_PATH.relative_to(PROJECT_ROOT)),
+        "metadata_path": str(CHURN_METADATA_PATH.relative_to(PROJECT_ROOT)),
         "mlflow_run_id": CHURN_RUN_ID,
         "mlflow_metrics": mlflow_metrics,
+        "cv_metrics": cv_meta,
+        "test_metrics": test_meta,
         "notebook_eval": {
-            "roc_auc": 0.5962,
-            "pr_auc": 0.8343,
-            "balanced_accuracy": 0.5670,
-            "train_customers": 19696,
-            "base_churn_rate": 0.786,
+            "roc_auc": float(test_meta.get("roc_auc", 0.5733)),
+            "pr_auc": float(test_meta.get("pr_auc", 0.8178)),
+            "balanced_accuracy": float(test_meta.get("balanced_accuracy", 0.5443)),
+            "accuracy": float(test_meta.get("accuracy", 0.6010)),
+            "precision": float(test_meta.get("precision", 0.8094)),
+            "recall": float(test_meta.get("recall", 0.6436)),
+            "f1_score": float(test_meta.get("f1_score", 0.7171)),
+            "train_customers": int(dataset_meta.get("total_customers", 19696)),
+            "base_churn_rate": float(dataset_meta.get("base_churn_rate", 0.7855)),
         },
     }
 
@@ -115,15 +145,16 @@ def predict_churn(
     )
     input_df = pd.DataFrame([validated])[CHURN_FEATURES]
     model = load_churn_model()
+    threshold = get_churn_threshold()
     churn_prob = float(model.predict_proba(input_df)[0, 1])
-    pred = int(churn_prob >= CHURN_THRESHOLD)
+    pred = int(churn_prob >= threshold)
     label = "CHURNED" if pred == 1 else "ACTIVE"
     return ChurnPredictionResult(
         predicted_class=pred,
         predicted_label=label,
         churn_probability=churn_prob,
         active_probability=1.0 - churn_prob,
-        threshold=CHURN_THRESHOLD,
+        threshold=threshold,
         input_df=input_df,
     )
 
@@ -182,21 +213,39 @@ def load_sample_customers_for_churn(limit: int = 30) -> pd.DataFrame:
                 (DATE '2021-06-01' - MIN(v.signup_date))::int AS "Account_Age"
             FROM valid_orders v
             GROUP BY v.user_id
+        ),
+        diversified AS (
+            SELECT
+                a.user_id,
+                a.full_name,
+                a."Recency",
+                a."Total_Orders",
+                a."Total_Items",
+                a."Total_Spent",
+                a."Avg_Order_Value",
+                a."Category_Diversity",
+                ROUND(g.avg_purchase_gap::numeric, 2)::float AS "Avg_Purchase_Gap",
+                a."Account_Age",
+                ROW_NUMBER() OVER (
+                    PARTITION BY LEAST(a."Total_Orders", 4), (a."Recency" > 180)
+                    ORDER BY a."Recency" ASC, a.user_id ASC
+                ) AS bucket_rn
+            FROM agg a
+            LEFT JOIN gaps g ON g.user_id = a.user_id
         )
         SELECT
-            a.user_id,
-            a.full_name,
-            a."Recency",
-            a."Total_Orders",
-            a."Total_Items",
-            a."Total_Spent",
-            a."Avg_Order_Value",
-            a."Category_Diversity",
-            ROUND(g.avg_purchase_gap::numeric, 2)::float AS "Avg_Purchase_Gap",
-            a."Account_Age"
-        FROM agg a
-        LEFT JOIN gaps g ON g.user_id = a.user_id
-        ORDER BY a."Total_Orders" DESC, a."Total_Spent" DESC
+            user_id,
+            full_name,
+            "Recency",
+            "Total_Orders",
+            "Total_Items",
+            "Total_Spent",
+            "Avg_Order_Value",
+            "Category_Diversity",
+            "Avg_Purchase_Gap",
+            "Account_Age"
+        FROM diversified
+        ORDER BY bucket_rn ASC, "Total_Orders" ASC, "Recency" ASC
         LIMIT :limit
         """,
         {"limit": int(limit)},
