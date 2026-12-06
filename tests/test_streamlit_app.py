@@ -148,6 +148,53 @@ class TestMLInferenceAndParity:
         assert recent_freq.predicted_label == "ACTIVE"
         assert old_lapsed.predicted_label == "CHURNED"
 
+    def test_churn_prediction_service_input_fidelity_and_consistency(self):
+        model = load_churn_model()
+        base = dict(
+            recency=120,
+            total_orders=2,
+            total_items=3,
+            total_spent=185.5,
+            avg_order_value=None,
+            category_diversity=2,
+            avg_purchase_gap=45.0,
+            account_age=360,
+        )
+        res_a = predict_churn(**base)
+        res_b = predict_churn(**base)
+        assert list(res_a.input_df.columns) == CHURN_FEATURES
+        assert res_a.churn_probability == pytest.approx(res_b.churn_probability)
+        assert res_a.predicted_class == res_b.predicted_class
+        assert res_a.churn_probability + res_a.active_probability == pytest.approx(1.0)
+
+        # Manual Avg_Order_Value override changes only Avg_Order_Value
+        res_aov = predict_churn(**{**base, "avg_order_value": 250.0})
+        assert res_aov.input_df.loc[0, "Total_Spent"] == pytest.approx(185.5)
+        assert res_aov.input_df.loc[0, "Avg_Order_Value"] == pytest.approx(250.0)
+        assert res_aov.churn_probability != pytest.approx(res_a.churn_probability)
+
+        # Missing Avg_Purchase_Gap passes NaN to the pipeline's SimpleImputer
+        res_nan = predict_churn(**{**base, "avg_purchase_gap": None})
+        assert math.isnan(res_nan.input_df.loc[0, "Avg_Purchase_Gap"])
+        imputer_median = float(model.named_steps["simpleimputer"].statistics_[CHURN_FEATURES.index("Avg_Purchase_Gap")])
+        res_med = predict_churn(**{**base, "avg_purchase_gap": imputer_median})
+        assert res_nan.churn_probability == pytest.approx(res_med.churn_probability)
+
+        # Single-feature changes reach the model and follow the configured threshold
+        for overrides in (
+            {"recency": 5},
+            {"recency": 300},
+            {"total_orders": 30},
+            {"total_spent": 5000.0},
+            {"account_age": 30},
+            {"account_age": 900},
+        ):
+            r = predict_churn(**{**base, **overrides})
+            assert 0.0 <= r.churn_probability <= 1.0
+            assert r.churn_probability + r.active_probability == pytest.approx(1.0)
+            assert r.predicted_class == (1 if r.churn_probability >= r.threshold else 0)
+            assert r.churn_probability != pytest.approx(res_a.churn_probability)
+
     def test_forecast_models_match_notebook_backtest(self):
         models = load_forecast_models()
         for key in ("lr_revenue", "rf_revenue", "lr_profit", "rf_profit"):
@@ -336,3 +383,65 @@ class TestStreamlitPagesRender:
             at_err.run()
             assert not at_err.exception
             assert len(at_err.error) >= 1
+
+    def test_churn_dashboard_workflow_updates_inputs_overrides_and_presets(self):
+        at = AppTest.from_file(str(PAGES_DIR / "04_Machine_Learning_Lab.py"), default_timeout=20)
+        at.run()
+        assert not at.exception
+
+        # 1. Change inputs and click Run Churn Prediction -> displayed vector & probability match predict_churn
+        at.number_input(key="churn_recency").set_value(300)
+        at.number_input(key="churn_account_age").set_value(900)
+        at.button[0].click().run()
+        assert not at.exception
+
+        displayed_df = at.dataframe[0].value
+        assert displayed_df.loc[0, "Recency"] == 300
+        assert displayed_df.loc[0, "Account_Age"] == 900
+        expected = predict_churn(
+            recency=300,
+            total_orders=2,
+            total_items=3,
+            total_spent=185.5,
+            avg_order_value=None,
+            category_diversity=2,
+            avg_purchase_gap=45.0,
+            account_age=900,
+        )
+        verdict_md = "\n".join(md.value for md in at.markdown)
+        assert expected.predicted_label in verdict_md
+        assert f"{expected.churn_probability:.2%}" in verdict_md
+
+        # 2. Manual AOV override persists even when Total_Spent changes simultaneously
+        at.checkbox(key="churn_override_aov").check().run()
+        assert not at.number_input(key="churn_manual_aov").disabled
+        at.number_input(key="churn_manual_aov").set_value(250.0)
+        at.number_input(key="churn_total_spent").set_value(500.0)
+        at.button[0].click().run()
+        assert at.checkbox(key="churn_override_aov").value is True
+        assert at.dataframe[0].value.loc[0, "Total_Spent"] == pytest.approx(500.0)
+        assert at.dataframe[0].value.loc[0, "Avg_Order_Value"] == pytest.approx(250.0)
+
+        # 3. Disabling override restores auto-calculated AOV = Total_Spent / Total_Orders
+        at.checkbox(key="churn_override_aov").uncheck().run()
+        at.number_input(key="churn_total_orders").set_value(4)
+        at.button[0].click().run()
+        assert at.dataframe[0].value.loc[0, "Avg_Order_Value"] == pytest.approx(125.0)
+        assert at.number_input(key="churn_manual_aov").value == pytest.approx(125.0)
+
+        # 4. Switching Gold sample presets replaces manual edits without stale widget values
+        sample_opts = at.selectbox(key="churn_sample_select").options
+        if len(sample_opts) > 2:
+            at.selectbox(key="churn_sample_select").select(sample_opts[1]).run()
+            at.number_input(key="churn_total_orders").set_value(5)
+            at.button[0].click().run()
+            assert at.dataframe[0].value.loc[0, "Total_Orders"] == 5
+
+            at.selectbox(key="churn_sample_select").select(sample_opts[2]).run()
+            assert at.dataframe[0].value.loc[0, "Total_Orders"] == 1
+
+            at.checkbox(key="churn_missing_gap").uncheck().run()
+            assert not at.number_input(key="churn_avg_purchase_gap").disabled
+            at.number_input(key="churn_avg_purchase_gap").set_value(75.0)
+            at.button[0].click().run()
+            assert at.dataframe[0].value.loc[0, "Avg_Purchase_Gap"] == pytest.approx(75.0)

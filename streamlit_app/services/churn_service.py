@@ -45,20 +45,30 @@ class ChurnPredictionResult:
 
 
 @st.cache_resource(show_spinner=False)
+def _load_churn_model_cached(model_path: str, mtime_ns: int):
+    path = Path(model_path)
+    if path.suffix == ".joblib":
+        return joblib.load(path)
+    with open(path, "rb") as f:
+        return pickle.load(f)
+
+
 def load_churn_model():
     """Load the persisted Logistic Regression pipeline without retraining."""
     if not CHURN_MODEL_PATH.exists():
         raise FileNotFoundError(
             f"Saved Customer Churn model artifact not found at: {CHURN_MODEL_PATH}"
         )
-    if CHURN_MODEL_PATH.suffix == ".joblib":
-        return joblib.load(CHURN_MODEL_PATH)
-    with open(CHURN_MODEL_PATH, "rb") as f:
-        return pickle.load(f)
+    return _load_churn_model_cached(
+        str(CHURN_MODEL_PATH), CHURN_MODEL_PATH.stat().st_mtime_ns
+    )
+
+
+load_churn_model.clear = _load_churn_model_cached.clear
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_churn_model_metadata() -> dict[str, Any]:
+def _get_churn_model_metadata_cached(metadata_mtime_ns: int | None) -> dict[str, Any]:
     """Read evaluation metrics and threshold configuration from exported churn metadata."""
     saved_meta: dict[str, Any] = {}
     if CHURN_METADATA_PATH.exists():
@@ -107,6 +117,8 @@ def get_churn_model_metadata() -> dict[str, Any]:
         "mlflow_metrics": mlflow_metrics,
         "cv_metrics": cv_meta,
         "test_metrics": test_meta,
+        "coefficients": saved_meta.get("coefficients", {}),
+        "intercept": saved_meta.get("intercept"),
         "notebook_eval": {
             "roc_auc": float(test_meta.get("roc_auc", 0.5733)),
             "pr_auc": float(test_meta.get("pr_auc", 0.8178)),
@@ -119,6 +131,15 @@ def get_churn_model_metadata() -> dict[str, Any]:
             "base_churn_rate": float(dataset_meta.get("base_churn_rate", 0.7855)),
         },
     }
+
+
+def get_churn_model_metadata() -> dict[str, Any]:
+    """Return churn model metadata, reloading automatically if metadata changes on disk."""
+    mtime_ns = CHURN_METADATA_PATH.stat().st_mtime_ns if CHURN_METADATA_PATH.exists() else None
+    return _get_churn_model_metadata_cached(mtime_ns)
+
+
+get_churn_model_metadata.clear = _get_churn_model_metadata_cached.clear
 
 
 def predict_churn(

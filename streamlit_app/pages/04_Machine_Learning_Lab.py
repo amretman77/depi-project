@@ -111,7 +111,7 @@ with tab_churn:
     st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
 
     # Optional real-customer preset loader from Gold
-    preset_defaults = {
+    _DEFAULT_CHURN_INPUTS = {
         "Recency": 120,
         "Total_Orders": 2,
         "Total_Items": 3,
@@ -121,6 +121,25 @@ with tab_churn:
         "missing_gap": False,
         "Account_Age": 360,
     }
+
+    def _apply_churn_preset(preset: dict[str, object], sample_label: str) -> None:
+        orders = int(preset["Total_Orders"])
+        spent = float(preset["Total_Spent"])
+        st.session_state["churn_recency"] = int(preset["Recency"])
+        st.session_state["churn_account_age"] = int(preset["Account_Age"])
+        st.session_state["churn_total_orders"] = orders
+        st.session_state["churn_total_items"] = int(preset["Total_Items"])
+        st.session_state["churn_total_spent"] = spent
+        st.session_state["churn_category_diversity"] = int(preset["Category_Diversity"])
+        st.session_state["churn_override_aov"] = False
+        st.session_state["churn_manual_aov"] = round(spent / float(orders), 2)
+        st.session_state["churn_missing_gap"] = bool(preset["missing_gap"])
+        st.session_state["churn_avg_purchase_gap"] = float(preset["Avg_Purchase_Gap"])
+        st.session_state["churn_loaded_sample"] = sample_label
+
+    if "churn_loaded_sample" not in st.session_state:
+        _apply_churn_preset(_DEFAULT_CHURN_INPUTS, "Custom Manual Entry")
+
     try:
         sample_customers = load_sample_customers_for_churn(limit=25)
     except DatabaseQueryError:
@@ -138,96 +157,112 @@ with tab_churn:
                 options=sample_options,
                 key="churn_sample_select",
             )
-        if selected_sample != "Custom Manual Entry":
-            idx = sample_options.index(selected_sample) - 1
-            row = sample_customers.iloc[idx]
-            gap_val = row["Avg_Purchase_Gap"]
-            gap_is_na = gap_val is None or (isinstance(gap_val, float) and math.isnan(gap_val))
-            preset_defaults = {
-                "Recency": int(max(0, row["Recency"])),
-                "Total_Orders": int(max(1, row["Total_Orders"])),
-                "Total_Items": int(max(1, row["Total_Items"])),
-                "Total_Spent": float(max(0.0, row["Total_Spent"])),
-                "Category_Diversity": int(max(1, row["Category_Diversity"])),
-                "Avg_Purchase_Gap": 0.0 if gap_is_na else float(max(0.0, gap_val)),
-                "missing_gap": bool(gap_is_na),
-                "Account_Age": int(max(0, row["Account_Age"])),
-            }
+        if selected_sample != st.session_state["churn_loaded_sample"]:
+            if selected_sample == "Custom Manual Entry":
+                _apply_churn_preset(_DEFAULT_CHURN_INPUTS, selected_sample)
+            else:
+                idx = sample_options.index(selected_sample) - 1
+                row = sample_customers.iloc[idx]
+                gap_val = row["Avg_Purchase_Gap"]
+                gap_is_na = gap_val is None or (isinstance(gap_val, float) and math.isnan(gap_val))
+                _apply_churn_preset(
+                    {
+                        "Recency": int(max(0, row["Recency"])),
+                        "Total_Orders": int(max(1, row["Total_Orders"])),
+                        "Total_Items": int(max(1, row["Total_Items"])),
+                        "Total_Spent": float(max(0.0, row["Total_Spent"])),
+                        "Category_Diversity": int(max(1, row["Category_Diversity"])),
+                        "Avg_Purchase_Gap": 0.0 if gap_is_na else float(max(0.0, gap_val)),
+                        "missing_gap": bool(gap_is_na),
+                        "Account_Age": int(max(0, row["Account_Age"])),
+                    },
+                    selected_sample,
+                )
 
     col_form, col_result = st.columns([1.15, 1.0], gap="large")
 
     with col_form:
         render_section_header("Customer Feature Input", "8 required features")
+        auto_aov_val = (
+            float(st.session_state["churn_total_spent"])
+            / float(st.session_state["churn_total_orders"])
+        )
+        t_col1, t_col2 = st.columns(2, gap="small")
+        override_aov = t_col1.checkbox(
+            "Override auto-calculated Avg_Order_Value",
+            key="churn_override_aov",
+        )
+        missing_gap = t_col2.checkbox(
+            "Avg_Purchase_Gap is missing (NaN — single-order customer)",
+            key="churn_missing_gap",
+        )
+        if not override_aov:
+            st.session_state["churn_manual_aov"] = round(auto_aov_val, 2)
+
         with st.form("churn_prediction_form"):
             c1, c2 = st.columns(2, gap="small")
             recency = c1.number_input(
                 "Recency (days since last order)",
                 min_value=0,
-                value=preset_defaults["Recency"],
                 step=1,
+                key="churn_recency",
             )
             account_age = c2.number_input(
                 "Account_Age (days since signup)",
                 min_value=0,
-                value=preset_defaults["Account_Age"],
                 step=1,
+                key="churn_account_age",
             )
 
             c3, c4 = st.columns(2, gap="small")
             total_orders = c3.number_input(
                 "Total_Orders",
                 min_value=1,
-                value=preset_defaults["Total_Orders"],
                 step=1,
+                key="churn_total_orders",
             )
             total_items = c4.number_input(
                 "Total_Items",
                 min_value=1,
-                value=preset_defaults["Total_Items"],
                 step=1,
+                key="churn_total_items",
             )
 
             c5, c6 = st.columns(2, gap="small")
             total_spent = c5.number_input(
                 "Total_Spent ($)",
                 min_value=0.0,
-                value=float(preset_defaults["Total_Spent"]),
                 step=10.0,
                 format="%.2f",
+                key="churn_total_spent",
             )
             category_diversity = c6.number_input(
                 "Category_Diversity (distinct categories)",
                 min_value=1,
-                value=preset_defaults["Category_Diversity"],
                 step=1,
+                key="churn_category_diversity",
             )
 
-            auto_aov_val = float(total_spent) / float(total_orders)
-            override_aov = st.checkbox(
-                f"Override auto-calculated Avg_Order_Value (auto = ${auto_aov_val:,.2f})",
-                value=False,
-            )
-            manual_aov = st.number_input(
+            c7, c8 = st.columns(2, gap="small")
+            manual_aov = c7.number_input(
                 "Avg_Order_Value ($)",
                 min_value=0.0,
-                value=round(auto_aov_val, 2),
                 step=5.0,
                 format="%.2f",
                 disabled=not override_aov,
-            )
-
-            c7, c8 = st.columns([1.0, 1.0], gap="small")
-            missing_gap = c7.checkbox(
-                "Avg_Purchase_Gap is missing (NaN — single-order customer)",
-                value=preset_defaults["missing_gap"],
+                key="churn_manual_aov",
             )
             avg_purchase_gap = c8.number_input(
                 "Avg_Purchase_Gap (days)",
                 min_value=0.0,
-                value=float(preset_defaults["Avg_Purchase_Gap"]),
                 step=1.0,
                 format="%.2f",
                 disabled=missing_gap,
+                key="churn_avg_purchase_gap",
+            )
+            st.caption(
+                f"Auto Avg_Order_Value = ${auto_aov_val:,.2f} (Total_Spent / Total_Orders)"
+                + (" · Manual override active" if override_aov else "")
             )
 
             submitted_churn = st.form_submit_button(
