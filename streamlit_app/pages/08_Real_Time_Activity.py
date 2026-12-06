@@ -44,7 +44,7 @@ from streamlit_app.utils.formatting import (  # noqa: E402
 )
 
 render_page_header(
-    eyebrow="COMMERCEPULSE · REAL-TIME ACTIVITY (SIMULATED)",
+    eyebrow="DATAFORGE · REAL-TIME ACTIVITY (SIMULATED)",
     title="Continuous Event Streaming Studio",
     subtitle=(
         "Stream historical silver.events records continuously through the live Apache Kafka broker "

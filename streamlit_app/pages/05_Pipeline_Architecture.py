@@ -45,7 +45,7 @@ nodes = [
     "Silver Schema\n(PostgreSQL · 7 incremental tables)",             # 3
     "Gold Galaxy Schema\n(PostgreSQL · 6 Dims · 3 Facts)",            # 4
     "dbt Analytics Marts\n(depi_analytics_new · 10 SQL views)",       # 5
-    "Business Intelligence\n(CommercePulse Dashboards)",              # 6
+    "Business Intelligence\n(DataForge Dashboards)",              # 6
     "Machine Learning Studio\n(Churn · Forecast · K-Means)",          # 7
 ]
 

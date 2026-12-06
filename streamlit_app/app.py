@@ -1,4 +1,4 @@
-"""CommercePulse — E-commerce Intelligence & Decision Support Platform."""
+"""DataForge — E-commerce Data Engineering & Intelligence Platform."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ FAVICON_PATH = ASSETS_DIR / "logo_icon.png"
 SIDEBAR_LOGO_PATH = ASSETS_DIR / "logo_monochrome_white.png"
 
 st.set_page_config(
-    page_title="CommercePulse · E-commerce Intelligence Platform",
+    page_title="DataForge",
     page_icon=str(FAVICON_PATH) if FAVICON_PATH.exists() else "◆",
     layout="wide",
     initial_sidebar_state="expanded",

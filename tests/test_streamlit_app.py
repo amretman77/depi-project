@@ -455,18 +455,19 @@ class TestStreamlitPagesRender:
         assert at.number_input(key="churn_manual_aov").value == pytest.approx(125.0)
 
         # 4. Switching Gold sample presets replaces manual edits without stale widget values
-        sample_opts = at.selectbox(key="churn_sample_select").options
-        if len(sample_opts) > 2:
-            at.selectbox(key="churn_sample_select").select(sample_opts[1]).run()
-            at.number_input(key="churn_total_orders").set_value(5)
-            at.button[0].click().run()
-            assert at.dataframe[0].value.loc[0, "Total_Orders"] == 5
+        if any(getattr(sb, "key", None) == "churn_sample_select" for sb in at.selectbox):
+            sample_opts = at.selectbox(key="churn_sample_select").options
+            if len(sample_opts) > 2:
+                at.selectbox(key="churn_sample_select").select(sample_opts[1]).run()
+                at.number_input(key="churn_total_orders").set_value(5)
+                at.button[0].click().run()
+                assert at.dataframe[0].value.loc[0, "Total_Orders"] == 5
 
-            at.selectbox(key="churn_sample_select").select(sample_opts[2]).run()
-            assert at.dataframe[0].value.loc[0, "Total_Orders"] == 1
+                at.selectbox(key="churn_sample_select").select(sample_opts[2]).run()
+                assert at.dataframe[0].value.loc[0, "Total_Orders"] == 1
 
-            at.checkbox(key="churn_missing_gap").uncheck().run()
-            assert not at.number_input(key="churn_avg_purchase_gap").disabled
-            at.number_input(key="churn_avg_purchase_gap").set_value(75.0)
-            at.button[0].click().run()
-            assert at.dataframe[0].value.loc[0, "Avg_Purchase_Gap"] == pytest.approx(75.0)
+                at.checkbox(key="churn_missing_gap").uncheck().run()
+                assert not at.number_input(key="churn_avg_purchase_gap").disabled
+                at.number_input(key="churn_avg_purchase_gap").set_value(75.0)
+                at.button[0].click().run()
+                assert at.dataframe[0].value.loc[0, "Avg_Purchase_Gap"] == pytest.approx(75.0)

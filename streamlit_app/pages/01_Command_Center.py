@@ -44,7 +44,7 @@ from streamlit_app.utils.formatting import (  # noqa: E402
 HEADER_LOGO_PATH = PROJECT_ROOT / "assets" / "logo_monochrome_white.png"
 
 render_page_header(
-    eyebrow="COMMERCEPULSE · BUSINESS OVERVIEW",
+    eyebrow="DATAFORGE · BUSINESS OVERVIEW",
     title="Executive Business Overview",
     subtitle=(
         "Unified commercial performance across the PostgreSQL Gold warehouse — "

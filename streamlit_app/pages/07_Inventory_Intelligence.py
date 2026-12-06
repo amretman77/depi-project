@@ -46,7 +46,7 @@ from streamlit_app.utils.formatting import (  # noqa: E402
 )
 
 render_page_header(
-    eyebrow="COMMERCEPULSE · INVENTORY INTELLIGENCE",
+    eyebrow="DATAFORGE · INVENTORY INTELLIGENCE",
     title="Inventory Health & Stock Control",
     subtitle=(
         "Monitor available stock, out-of-stock exposure, low-stock SKUs, distribution center "
