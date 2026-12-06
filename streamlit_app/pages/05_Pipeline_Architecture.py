@@ -24,9 +24,9 @@ render_page_header(
     subtitle=(
         "Interactive topology of the DEPI data platform — from raw PostgreSQL Bronze tables "
         "through Parquet staging, Silver incremental loading, Gold Galaxy Schema, dbt marts, "
-        "Kafka streaming, and ML inference."
+        "and ML inference."
     ),
-    badge_label="PostgreSQL · Airflow · dbt · Kafka",
+    badge_label="PostgreSQL · Airflow · dbt · ML",
     badge_variant="info",
 )
 
@@ -43,11 +43,10 @@ nodes = [
     "Cleaning Notebooks + Validation\n(Python · Pandas · Papermill)",  # 1
     "Parquet Staging\n(cleaned_data/*.parquet)",                      # 2
     "Silver Schema\n(PostgreSQL · 7 incremental tables)",             # 3
-    "Kafka Streaming Branch\n(Apache Kafka · thelook.events)",        # 4
-    "Gold Galaxy Schema\n(PostgreSQL · 6 Dims · 3 Facts · 1 Stream)", # 5
-    "dbt Analytics Marts\n(depi_analytics_new · 10 SQL views)",       # 6
-    "Business Intelligence\n(Project Genesis Dashboards)",            # 7
-    "Machine Learning Studio\n(Churn · Forecast · K-Means)",          # 8
+    "Gold Galaxy Schema\n(PostgreSQL · 6 Dims · 3 Facts)",            # 4
+    "dbt Analytics Marts\n(depi_analytics_new · 10 SQL views)",       # 5
+    "Business Intelligence\n(CommercePulse Dashboards)",              # 6
+    "Machine Learning Studio\n(Churn · Forecast · K-Means)",          # 7
 ]
 
 node_colors = [
@@ -55,7 +54,6 @@ node_colors = [
     "#38BDF8",  # Notebooks
     "#22D3EE",  # Parquet
     "#818CF8",  # Silver
-    "#F59E0B",  # Kafka
     "#10B981",  # Gold
     "#8B5CF6",  # dbt
     "#22D3EE",  # BI
@@ -74,16 +72,14 @@ fig_arch = go.Figure(
                 color=node_colors,
             ),
             link=dict(
-                source=[0, 1, 2, 3, 3, 4, 5, 5, 6, 6],
-                target=[1, 2, 3, 5, 4, 5, 6, 8, 7, 8],
-                value=[10, 10, 10, 8, 2, 2, 6, 4, 5, 2],
+                source=[0, 1, 2, 3, 4, 4, 5, 5],
+                target=[1, 2, 3, 4, 5, 7, 6, 7],
+                value=[10, 10, 10, 10, 6, 4, 5, 2],
                 color=[
                     "rgba(56, 189, 248, 0.25)",
                     "rgba(34, 211, 238, 0.25)",
                     "rgba(129, 140, 248, 0.25)",
                     "rgba(16, 185, 129, 0.3)",
-                    "rgba(245, 158, 11, 0.28)",
-                    "rgba(245, 158, 11, 0.28)",
                     "rgba(139, 92, 246, 0.28)",
                     "rgba(192, 132, 252, 0.25)",
                     "rgba(34, 211, 238, 0.28)",
@@ -94,8 +90,6 @@ fig_arch = go.Figure(
                     "Cleaned typed output",
                     "High-water mark PK append",
                     "sql/gold/galaxy_schema_etl.sql",
-                    "producer.py -> Kafka topic",
-                    "consumer.py -> fact_stream_events_hourly",
                     "dbt view materialization",
                     "gold.loader.load_ml_datasets()",
                     "SQL Views -> Dashboards",
@@ -194,12 +188,13 @@ with c5:
     st.markdown(
         """
         <div class="arch-card">
-            <div class="arch-layer-num">LAYER 05 · STREAMING &amp; DBT MARTS</div>
-            <div class="arch-layer-title">Kafka Micro-Batch &amp; Analytics Views</div>
-            <div class="arch-layer-tech">Apache Kafka 3.9 · stream.state · dbt (depi_analytics_new)</div>
+            <div class="arch-layer-num">LAYER 05 · DBT ANALYTICS MARTS</div>
+            <div class="arch-layer-title">Curated Gold SQL Views &amp; Tests</div>
+            <div class="arch-layer-tech">dbt-postgres · depi_analytics_new · 10 views</div>
             <div class="arch-layer-desc">
-                Kafka producer replays <code>silver.events</code> and the consumer upserts hourly counts into
-                <code>gold.fact_stream_events_hourly</code>. dbt materializes 10 curated analytical views in <code>gold</code>.
+                dbt materializes 10 analytical views in <code>gold</code> (<code>vw_orders</code>,
+                <code>vw_monthly_sales</code>, <code>vw_customer_activity</code>,
+                <code>vw_customer_segments</code>, and more) and enforces schema/referential tests.
             </div>
         </div>
         """,

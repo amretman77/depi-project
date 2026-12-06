@@ -496,14 +496,15 @@ class TestDeadlockPreventionAndReadOnlyDashboard:
         finally:
             ctrl.release_singleton_lock()
 
-    def test_airflow_dag_decoupled_from_simulator(self):
+    def test_airflow_dag_decoupled_from_simulator_and_kafka(self):
         dag_path = Path(__file__).resolve().parents[1] / "airflow" / "dags" / "depi_etl_dag.py"
         src = dag_path.read_text(encoding="utf-8")
         assert "simulator_controller" not in src
         assert "simulator_consumer" not in src
         assert "simulator_state" not in src
         assert "thelook.events.simulated" not in src
-        # Original Kafka pipeline and ETL workflow remain intact
-        assert "depi_project.streaming.producer" in src
-        assert "depi_project.streaming.consumer" in src
-        assert "gold >> kafka_send >> kafka_read" in src
+        assert "depi_project.streaming" not in src
+        assert "send_to_kafka" not in src
+        assert "read_from_kafka" not in src
+        assert "kafka" not in src.lower()
+        assert "notebook_tasks >> check >> load >> gold >> dbt_run >> dbt_test >> ml_ensure >> ml_predict" in src

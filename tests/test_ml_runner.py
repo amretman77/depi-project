@@ -78,6 +78,8 @@ class TestAirflowDagDefinition:
         ast.parse(source)
 
         assert "notebook_tasks >> check >> load >> gold >> dbt_run >> dbt_test >> ml_ensure >> ml_predict" in source
-        assert "gold >> kafka_send >> kafka_read" in source
+        assert "kafka" not in source.lower()
+        assert "send_to_kafka" not in source
+        assert "read_from_kafka" not in source
         assert '"/opt/airflow/dbt_venv/bin/dbt"' in source
         assert '"/opt/airflow/ml_venv/bin/python"' in source

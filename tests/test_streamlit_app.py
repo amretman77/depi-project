@@ -212,8 +212,9 @@ class TestDatabaseAndObservabilityServices:
 
     def test_data_explorer_discovery_pagination_and_guard(self):
         objs = list_gold_objects()
-        assert len(objs) == 20
+        assert len(objs) == 19
         assert "vw_orders" in objs["object_name"].values
+        assert "fact_stream_events_hourly" not in objs["object_name"].values
 
         cols = get_gold_columns("vw_orders")
         assert "order_id" in cols["column_name"].values

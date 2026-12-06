@@ -4,7 +4,7 @@
 --   users, orders, order_items, products, inventory_items,
 --   distribution_centers, events
 -- Safe to run repeatedly in Airflow without dropping existing Gold data
--- (including gold.fact_stream_events_hourly and dbt views).
+-- (including dbt views).
 -- =====================================================================
 
 -- 0) Schema
@@ -355,19 +355,6 @@ ON CONFLICT (event_id) DO UPDATE SET
     date_key          = EXCLUDED.date_key,
     event_ts          = EXCLUDED.event_ts,
     sequence_number   = EXCLUDED.sequence_number;
-
--- =====================================================================
--- 5) STREAMING AGGREGATE (populated by the Kafka consumer)
---    One row per date / hour / event profile. The consumer upserts into
---    this table, so it must exist before the stream consumer runs.
--- =====================================================================
-CREATE TABLE IF NOT EXISTS gold.fact_stream_events_hourly (
-    date_key          INT      NOT NULL REFERENCES gold.dim_date(date_key),
-    hour              SMALLINT NOT NULL,
-    event_profile_key INT      NOT NULL REFERENCES gold.dim_event_profile(event_profile_key),
-    event_count       BIGINT   NOT NULL DEFAULT 0,
-    PRIMARY KEY (date_key, hour, event_profile_key)
-);
 
 
 -- dynamic reference date: replace DATE '2022-06-08' with CURRENT_DATE

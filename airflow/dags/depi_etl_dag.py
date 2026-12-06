@@ -170,16 +170,6 @@ def run_ml_predictions():
     _run_ml("predict")
 
 
-def send_to_kafka():
-    from depi_project.streaming.producer import main
-    main()
-
-
-def read_from_kafka():
-    from depi_project.streaming.consumer import main
-    main()
-
-
 with DAG(
     dag_id="depi_notebooks_to_silver",
     start_date=pendulum.datetime(2026, 11, 1, tz="Africa/Cairo"),
@@ -211,8 +201,4 @@ with DAG(
     ml_ensure = PythonOperator(task_id="ml_ensure_models", python_callable=ensure_ml_models)
     ml_predict = PythonOperator(task_id="ml_predict", python_callable=run_ml_predictions)
 
-    kafka_send = PythonOperator(task_id="send_to_kafka", python_callable=send_to_kafka)
-    kafka_read = PythonOperator(task_id="read_from_kafka", python_callable=read_from_kafka)
-
     notebook_tasks >> check >> load >> gold >> dbt_run >> dbt_test >> ml_ensure >> ml_predict
-    gold >> kafka_send >> kafka_read

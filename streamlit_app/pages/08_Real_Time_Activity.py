@@ -56,8 +56,8 @@ render_page_header(
 
 st.info(
     "**Simulated Streaming:** Historical Events are replayed from `silver.events` through the Kafka "
-    "broker (`thelook.events.simulated`). They are not actual live transactions. Existing Airflow "
-    "streams and `gold.fact_stream_events_hourly` remain untouched."
+    "broker (`thelook.events.simulated`) into isolated `stream.kafka_simulator_*` tables. They are "
+    "not actual live transactions; the Airflow ETL DAG and Gold warehouse tables remain untouched."
 )
 
 def _status_variant(status: str) -> str:
