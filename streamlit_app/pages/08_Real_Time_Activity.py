@@ -44,13 +44,13 @@ from streamlit_app.utils.formatting import (  # noqa: E402
 )
 
 render_page_header(
-    eyebrow="DATAFORGE · REAL-TIME ACTIVITY (SIMULATED)",
-    title="Continuous Event Streaming Studio",
+    eyebrow="DATAFORGE · KAFKA STREAMING",
+    title="Real-Time Event Streaming",
     subtitle=(
-        "Stream historical silver.events records continuously through the live Apache Kafka broker "
-        "(topic: thelook.events.simulated) and monitor Sent, Consumed, and Processed telemetry."
+        "Monitor simulated e-commerce events flowing through Apache Kafka, with live visibility "
+        "into Sent, Consumed, and Processed events."
     ),
-    badge_label="Simulated Stream · Real Kafka Broker",
+    badge_label="SIMULATED DATA · LIVE KAFKA BROKER",
     badge_variant="violet",
 )
 

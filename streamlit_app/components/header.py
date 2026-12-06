@@ -45,14 +45,12 @@ def render_page_header(
     st.markdown(
         f"""
         <div class="genesis-header">
-            <div>
-                {logo_html}
+            <div>{logo_html}
                 <div class="genesis-eyebrow">{html.escape(eyebrow)}</div>
                 <h1 class="genesis-title">{html.escape(title)}</h1>
                 <div class="genesis-subtitle">{html.escape(subtitle)}</div>
             </div>
-            {badge_html}
-        </div>
+            {badge_html}</div>
         """,
         unsafe_allow_html=True,
     )
