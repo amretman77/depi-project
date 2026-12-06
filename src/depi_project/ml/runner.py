@@ -28,10 +28,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 CHURN_MODEL_PATH = PROJECT_ROOT / "models" / "exported" / "lr_churn.joblib"
 CHURN_METADATA_PATH = PROJECT_ROOT / "models" / "exported" / "churn_model_metadata.json"
-LEGACY_CHURN_MODEL_PATH = (
-    PROJECT_ROOT
-    / "models/c:/Users/Ard Al Jood/OneDrive - Alexandria University/Desktop/Customer_Segmentation/notebooks/mlruns/4/models/m-90bf6a3baec64e349e141af4d3223bd3/artifacts/model.pkl"
-)
 SEGMENTATION_MODEL_PATH = (
     PROJECT_ROOT
     / "models/c:/Users/Ard Al Jood/OneDrive - Alexandria University/Desktop/Customer_Segmentation/notebooks/mlruns/1/models/m-083634a00aae48b6bf856d89b5332870/artifacts/model.skops"

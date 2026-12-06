@@ -26,7 +26,6 @@ dependencies = [
     "skops>=0.16.0",
     "sqlalchemy>=2.1.9",
     "streamlit>=1.68.0",
-    "xgboost>=3.4.1",
 ]
 
 [project.scripts]

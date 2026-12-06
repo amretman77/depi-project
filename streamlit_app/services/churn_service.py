@@ -23,7 +23,6 @@ from depi_project.ml.runner import (  # noqa: E402
     CHURN_FEATURES,
     CHURN_METADATA_PATH,
     CHURN_MODEL_PATH,
-    CHURN_THRESHOLD,
     MLFLOW_DB_PATH,
     get_churn_threshold,
 )
