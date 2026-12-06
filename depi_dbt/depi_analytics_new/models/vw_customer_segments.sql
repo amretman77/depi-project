@@ -5,7 +5,7 @@ WITH spend AS (
         COUNT(*)                 AS items,
         SUM(sale_price)          AS revenue,
         SUM(profit)              AS profit
-    FROM gold.fact_sales
+    FROM {{ source('gold', 'fact_sales') }}
     GROUP BY user_key
 )
 SELECT
@@ -29,5 +29,5 @@ SELECT
         ELSE 'New'
     END AS segment
 FROM spend s
-JOIN gold.dim_user du ON du.user_key = s.user_key
+JOIN {{ source('gold', 'dim_user') }} du ON du.user_key = s.user_key
 JOIN {{ ref('vw_customer_activity') }} ca ON ca.user_id = du.user_id

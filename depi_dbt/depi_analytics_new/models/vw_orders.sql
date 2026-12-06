@@ -13,7 +13,7 @@ WITH orders AS (
         SUM(sale_price)                                AS revenue,
         SUM(cost)                                      AS cost,
         SUM(profit)                                    AS profit
-    FROM gold.fact_sales
+    FROM {{ source('gold', 'fact_sales') }}
     GROUP BY order_id
 )
 SELECT
@@ -35,8 +35,8 @@ SELECT
     sd.full_date - od.full_date           AS days_to_ship,
     dd.full_date - od.full_date           AS days_to_deliver
 FROM orders o
-JOIN gold.dim_user du       ON du.user_key = o.user_key
-LEFT JOIN gold.dim_date od  ON od.date_key = o.order_date_key
-LEFT JOIN gold.dim_date sd  ON sd.date_key = o.shipped_date_key
-LEFT JOIN gold.dim_date dd  ON dd.date_key = o.delivered_date_key
-LEFT JOIN gold.dim_date rd  ON rd.date_key = o.returned_date_key
+JOIN {{ source('gold', 'dim_user') }} du       ON du.user_key = o.user_key
+LEFT JOIN {{ source('gold', 'dim_date') }} od  ON od.date_key = o.order_date_key
+LEFT JOIN {{ source('gold', 'dim_date') }} sd  ON sd.date_key = o.shipped_date_key
+LEFT JOIN {{ source('gold', 'dim_date') }} dd  ON dd.date_key = o.delivered_date_key
+LEFT JOIN {{ source('gold', 'dim_date') }} rd  ON rd.date_key = o.returned_date_key

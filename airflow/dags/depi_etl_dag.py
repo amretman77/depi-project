@@ -47,6 +47,129 @@ def load_silver():
     main()
 
 
+def build_gold():
+    from pathlib import Path
+
+    from dotenv import load_dotenv
+
+    from depi_project.dbconnection.connection import get_engine
+
+    load_dotenv(f"{PROJECT}/.env", override=False)
+    sql_text = Path(f"{PROJECT}/sql/gold/galaxy_schema_etl.sql").read_text(encoding="utf-8")
+
+    engine = get_engine()
+    raw_conn = engine.raw_connection()
+    try:
+        with raw_conn.cursor() as cur:
+            cur.execute(sql_text)
+            if cur.description is not None:
+                for row in cur.fetchall():
+                    print(row)
+        raw_conn.commit()
+    except Exception:
+        raw_conn.rollback()
+        raise
+    finally:
+        raw_conn.close()
+
+
+def _run_dbt(*args):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from dotenv import load_dotenv
+
+    load_dotenv(f"{PROJECT}/.env", override=False)
+
+    env = os.environ.copy()
+    if not (Path.home() / ".dbt" / "profiles.yml").exists():
+        tmp_profiles_dir = Path("/tmp/dbt_profiles")
+        tmp_profiles_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(
+            f"{PROJECT}/docs/dbt-profiles.example.yml",
+            tmp_profiles_dir / "profiles.yml",
+        )
+        env["DBT_PROFILES_DIR"] = str(tmp_profiles_dir)
+
+    dbt_candidates = [
+        "/opt/airflow/dbt_venv/bin/dbt",
+        shutil.which("dbt"),
+    ]
+    if Path(f"{PROJECT}/.venv-dbt/bin/python").exists():
+        dbt_candidates.append(f"{PROJECT}/.venv-dbt/bin/dbt")
+
+    dbt_bin = next(
+        (p for p in dbt_candidates if p and Path(p).is_file()),
+        None,
+    )
+    if dbt_bin is None:
+        raise FileNotFoundError("dbt executable not found in Airflow container or PATH")
+
+    subprocess.run(
+        [dbt_bin, *args],
+        cwd=f"{PROJECT}/depi_dbt/depi_analytics_new",
+        env=env,
+        check=True,
+    )
+
+
+def run_dbt_models():
+    _run_dbt("run")
+
+
+def run_dbt_tests():
+    _run_dbt("test", "--no-write-json")
+
+
+def _run_ml(*args):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from dotenv import load_dotenv
+
+    load_dotenv(f"{PROJECT}/.env", override=False)
+
+    env = os.environ.copy()
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    src_path = f"{PROJECT}/src"
+    env["PYTHONPATH"] = (
+        f"{src_path}:{existing_pythonpath}" if existing_pythonpath else src_path
+    )
+
+    py_candidates = [
+        "/opt/airflow/ml_venv/bin/python",
+    ]
+    if Path(f"{PROJECT}/.venv/bin/python").exists():
+        py_candidates.append(f"{PROJECT}/.venv/bin/python")
+    py_candidates.append(sys.executable)
+
+    py_bin = next(
+        (p for p in py_candidates if p and Path(p).is_file()),
+        None,
+    )
+    if py_bin is None:
+        raise FileNotFoundError("Python executable not found for ML tasks")
+
+    subprocess.run(
+        [py_bin, "-m", "depi_project.ml.runner", *args],
+        cwd=PROJECT,
+        env=env,
+        check=True,
+    )
+
+
+def ensure_ml_models(dag_run=None):
+    conf = getattr(dag_run, "conf", None) or {}
+    args = ["ensure", "--force-retrain"] if conf.get("retrain_ml") else ["ensure"]
+    _run_ml(*args)
+
+
+def run_ml_predictions():
+    _run_ml("predict")
+
+
 def send_to_kafka():
     from depi_project.streaming.producer import main
     main()
@@ -82,8 +205,14 @@ with DAG(
 
     check = PythonOperator(task_id="check_parquet_files", python_callable=check_parquet)
     load = PythonOperator(task_id="load_silver", python_callable=load_silver)
+    gold = PythonOperator(task_id="gold", python_callable=build_gold)
+    dbt_run = PythonOperator(task_id="dbt_run", python_callable=run_dbt_models)
+    dbt_test = PythonOperator(task_id="dbt_test", python_callable=run_dbt_tests)
+    ml_ensure = PythonOperator(task_id="ml_ensure_models", python_callable=ensure_ml_models)
+    ml_predict = PythonOperator(task_id="ml_predict", python_callable=run_ml_predictions)
 
     kafka_send = PythonOperator(task_id="send_to_kafka", python_callable=send_to_kafka)
     kafka_read = PythonOperator(task_id="read_from_kafka", python_callable=read_from_kafka)
 
-    notebook_tasks >> check >> load >> kafka_send >> kafka_read
+    notebook_tasks >> check >> load >> gold >> dbt_run >> dbt_test >> ml_ensure >> ml_predict
+    gold >> kafka_send >> kafka_read

@@ -53,3 +53,4 @@ notebooks/runs/
 models/
 mlruns/
 mlartifacts/
+reports/ml_predictions/

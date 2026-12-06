@@ -14,9 +14,9 @@ SELECT
         2
     ) AS profit_margin_pct
 
-FROM gold.fact_sales fs
+FROM {{ source('gold', 'fact_sales') }} fs
 
-JOIN gold.dim_product dp
+JOIN {{ source('gold', 'dim_product') }} dp
     ON fs.product_key = dp.product_key
 
 GROUP BY dp.brand

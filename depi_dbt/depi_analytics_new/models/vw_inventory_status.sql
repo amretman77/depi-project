@@ -7,7 +7,7 @@ SELECT
     COUNT(*) - SUM(fi.is_sold)                                   AS in_stock_items,
     ROUND(SUM(fi.is_sold)::numeric / NULLIF(COUNT(*), 0) * 100, 2) AS sold_pct,
     SUM(fi.cost) FILTER (WHERE fi.is_sold = 0)                   AS in_stock_cost
-FROM gold.fact_inventory fi
-JOIN gold.dim_distribution_center dc ON dc.dc_key = fi.dc_key
-JOIN gold.dim_product dp             ON dp.product_key = fi.product_key
+FROM {{ source('gold', 'fact_inventory') }} fi
+JOIN {{ source('gold', 'dim_distribution_center') }} dc ON dc.dc_key = fi.dc_key
+JOIN {{ source('gold', 'dim_product') }} dp             ON dp.product_key = fi.product_key
 GROUP BY dc.name, dp.department, dp.category
