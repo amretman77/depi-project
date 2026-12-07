@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=DataForge
+Comment=Start the DataForge dashboard and services
+Exec=/home/amr/Work/Projects/Depi_Project/scripts/dataforge-start.sh
+TryExec=/home/amr/Work/Projects/Depi_Project/scripts/dataforge-start.sh
+Icon=/home/amr/Work/Projects/Depi_Project/assets/logo_icon.png
+Terminal=false
+Categories=Development;
+StartupNotify=true
+StartupWMClass=DataForge
