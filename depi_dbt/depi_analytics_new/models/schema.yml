@@ -1,0 +1,120 @@
+version: 2
+
+models:
+  - name: vw_customer_activity
+    description: Customer order activity and 365-day churn label relative to 2022-06-08.
+    columns:
+      - name: user_id
+        tests:
+          - not_null
+          - unique
+      - name: is_active
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+  - name: vw_customer_segments
+    description: Customer-level spend summary and behavioral segment classification.
+    columns:
+      - name: user_id
+        tests:
+          - not_null
+          - unique
+          - relationships:
+              arguments:
+                to: ref('vw_customer_activity')
+                field: user_id
+      - name: segment
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["New", "Returning", "Loyal", "Churned"]
+
+  - name: vw_age_group_revenue
+    description: Customer count, orders, revenue, profit, and share by age group.
+    columns:
+      - name: age_group
+        tests:
+          - not_null
+          - unique
+
+  - name: vw_orders
+    description: Order-level summary with fulfillment dates, revenue, cost, profit, and margins.
+    columns:
+      - name: order_id
+        tests:
+          - not_null
+          - unique
+      - name: user_id
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: source('gold', 'dim_user')
+                field: user_id
+
+  - name: vw_monthly_sales
+    description: Monthly sales, orders, customers, margin, and average order value.
+    columns:
+      - name: year
+        tests:
+          - not_null
+      - name: month
+        tests:
+          - not_null
+
+  - name: vw_product_performance
+    description: Product-level sales, profit, margin, and return rate metrics.
+    columns:
+      - name: product_id
+        tests:
+          - not_null
+          - unique
+
+  - name: vw_category_performance
+    description: Department and category sales, profit, margin, and return rate metrics.
+    columns:
+      - name: department
+        tests:
+          - not_null
+      - name: category
+        tests:
+          - not_null
+
+  - name: vw_brand_performance
+    description: Brand-level product count, order count, revenue, cost, and profit margin.
+    columns:
+      - name: brand
+        tests:
+          - not_null
+          - unique
+
+  - name: vw_inventory_status
+    description: Inventory counts, sold percentage, and in-stock cost by distribution center and category.
+    columns:
+      - name: distribution_center
+        tests:
+          - not_null
+      - name: department
+        tests:
+          - not_null
+      - name: category
+        tests:
+          - not_null
+
+  - name: vw_sales_by_location
+    description: Customer, order, revenue, and profit totals by country, state, and city.
+    columns:
+      - name: country
+        tests:
+          - not_null
+      - name: state
+        tests:
+          - not_null
+      - name: city
+        tests:
+          - not_null

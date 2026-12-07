@@ -51,7 +51,7 @@ cleaned_data/
 airflow/logs/
 notebooks/runs/
 
-models/
+/models/
 mlruns/
 mlartifacts/
 reports/ml_predictions/

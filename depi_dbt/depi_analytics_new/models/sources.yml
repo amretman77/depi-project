@@ -1,0 +1,111 @@
+version: 2
+
+sources:
+  - name: silver
+    schema: silver
+    description: Cleaned, deduplicated Silver layer tables in PostgreSQL.
+    tables:
+      - name: users
+      - name: orders
+      - name: order_items
+      - name: products
+      - name: inventory_items
+      - name: distribution_centers
+      - name: events
+
+  - name: gold
+    schema: gold
+    description: Galaxy Schema base dimension and fact tables built by sql/gold/galaxy_schema_etl.sql.
+    tables:
+      - name: dim_date
+        columns:
+          - name: date_key
+            tests:
+              - not_null
+              - unique
+      - name: dim_location
+        columns:
+          - name: location_key
+            tests:
+              - not_null
+              - unique
+      - name: dim_user
+        columns:
+          - name: user_key
+            tests:
+              - not_null
+              - unique
+      - name: dim_product
+        columns:
+          - name: product_key
+            tests:
+              - not_null
+              - unique
+      - name: dim_distribution_center
+        columns:
+          - name: dc_key
+            tests:
+              - not_null
+              - unique
+          - name: dc_id
+            tests:
+              - not_null
+              - unique
+      - name: dim_event_profile
+        columns:
+          - name: event_profile_key
+            tests:
+              - not_null
+              - unique
+      - name: fact_sales
+        columns:
+          - name: order_item_id
+            tests:
+              - not_null
+              - unique
+          - name: user_key
+            tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('gold', 'dim_user')
+                    field: user_key
+          - name: product_key
+            tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('gold', 'dim_product')
+                    field: product_key
+          - name: order_date_key
+            tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('gold', 'dim_date')
+                    field: date_key
+      - name: fact_inventory
+        columns:
+          - name: inventory_item_id
+            tests:
+              - not_null
+              - unique
+          - name: product_key
+            tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('gold', 'dim_product')
+                    field: product_key
+          - name: dc_key
+            tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('gold', 'dim_distribution_center')
+                    field: dc_key
+      - name: fact_events
+        columns:
+          - name: event_id
+            tests:
+              - not_null

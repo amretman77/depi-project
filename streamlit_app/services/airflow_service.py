@@ -148,6 +148,8 @@ def get_dbt_run_metadata() -> dict[str, Any]:
     rows = []
     for res in payload.get("results", []):
         uid = res.get("unique_id", "")
+        if not uid.startswith("model."):
+            continue
         rows.append(
             {
                 "model": uid.split(".")[-1] if uid else uid,
