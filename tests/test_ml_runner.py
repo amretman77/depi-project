@@ -47,6 +47,7 @@ class TestEnsureMlModels:
 
 
 class TestRunMlPredictions:
+    @pytest.mark.integration
     def test_runs_batch_predictions_from_gold(self, tmp_path):
         summary = runner.run_ml_predictions(output_dir=tmp_path)
 

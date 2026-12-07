@@ -1,9 +1,10 @@
 # .github/workflows/ci.yml
 # Checks the whole project on every push and pull request.
-# Safe: it never connects to your real database, Power BI, or any real data.
+# Unit tests are isolated from external services. PostgreSQL integration tests are
+# marked separately and are not run by this workflow.
 #
 # 3 jobs run side by side:
-#   1. tests   -> runs the 60 pytest tests (they use mocks, no database needed)
+#   1. tests   -> installs the locked project environment and runs unit tests
 #   2. dbt     -> checks the 10 dbt models compile (dbt parse, no database needed)
 #   3. airflow -> builds the Airflow Docker image and checks the DAG loads with no errors
 
@@ -23,6 +24,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -33,7 +36,20 @@ jobs:
       - name: Install dependencies (exact versions from uv.lock)
         run: uv sync --locked --dev
 
-      - name: Run tests
+      - name: Check Python syntax
+        run: uv run python -m compileall -q src streamlit_app tests airflow/dags
+
+      - name: Check patch whitespace
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base="$(git merge-base "origin/$GITHUB_BASE_REF" HEAD)"
+            git diff --check "$base" HEAD
+          else
+            git diff --check HEAD^ HEAD
+          fi
+
+      - name: Run unit tests (external-service integration tests excluded)
         run: uv run pytest tests -v
 
   # ---------------------------------------------------------------- 2. dbt models
@@ -53,8 +69,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dbt
-        run: pip install dbt-postgres
+      - name: Install dbt versions used by the Airflow image
+        run: python -m pip install "dbt-core==1.12.7" "dbt-postgres==1.11.0"
 
       - name: Create dbt profile from the example in docs/
         run: |

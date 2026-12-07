@@ -1,7 +1,14 @@
 """Shared fixtures for the test suite."""
 
+import os
+
 import pandas as pd
 import pytest
+
+# Ordinary tests must never inherit a developer's .env database endpoint.
+# Explicitly exported test-service settings still take precedence.
+os.environ.setdefault("DB_HOST", "127.0.0.1")
+os.environ.setdefault("DB_PORT", "1")
 
 
 @pytest.fixture

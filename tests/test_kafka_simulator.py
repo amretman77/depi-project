@@ -176,6 +176,7 @@ class TestSimulatorPureTransformations:
             transform_events_to_hourly_rows([bad_rec], dim_date, dim_profile)
 
 
+@pytest.mark.integration
 class TestSimulatorControllerAndConsumerPostgresIntegration:
     """Tests continuous controller/consumer lifecycle against PostgreSQL with mocked Kafka."""
 
@@ -371,6 +372,7 @@ class TestSimulatorControllerAndConsumerPostgresIntegration:
 class TestDeadlockPreventionAndReadOnlyDashboard:
     """Verify PostgreSQL deadlock fixes, read-only dashboard queries, and Airflow decoupling."""
 
+    @pytest.mark.integration
     def test_dashboard_snapshot_executes_select_queries_only(self):
         from streamlit_app.services.database import get_db_engine
         from streamlit_app.services.simulator_service import get_simulator_dashboard_snapshot
@@ -408,6 +410,7 @@ class TestDeadlockPreventionAndReadOnlyDashboard:
         ):
             assert key in snap
 
+    @pytest.mark.integration
     def test_ensure_simulator_objects_skips_ddl_when_already_initialized(self):
         from depi_project.dbconnection.connection import get_engine
 
@@ -432,6 +435,7 @@ class TestDeadlockPreventionAndReadOnlyDashboard:
             assert "CREATE UNIQUE INDEX" not in upper_stmt, f"Unexpected CREATE INDEX: {stmt}"
             assert "CREATE INDEX" not in upper_stmt, f"Unexpected CREATE INDEX: {stmt}"
 
+    @pytest.mark.integration
     def test_concurrent_ensure_simulator_objects_thread_safe(self):
         import concurrent.futures
         from depi_project.dbconnection.connection import get_engine
@@ -484,6 +488,7 @@ class TestDeadlockPreventionAndReadOnlyDashboard:
             run_with_deadlock_retry(mock_engine, _non_deadlock, max_retries=3, base_delay=0.0)
         assert other_calls["n"] == 1
 
+    @pytest.mark.integration
     def test_controller_singleton_lock_commits_advisory_lock_transaction(self):
         from depi_project.dbconnection.connection import get_engine
 

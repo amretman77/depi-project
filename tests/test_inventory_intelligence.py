@@ -69,6 +69,7 @@ class TestInventoryServiceEdgeCasesAndErrors:
                 get_inventory_kpis(low_stock_threshold=5)
 
 
+@pytest.mark.integration
 class TestInventoryWarehouseQueries:
     def test_filter_options_and_kpis_accuracy(self):
         opts = get_inventory_filter_options()

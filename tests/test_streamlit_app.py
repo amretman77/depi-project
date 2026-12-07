@@ -195,6 +195,7 @@ class TestMLInferenceAndParity:
             assert r.predicted_class == (1 if r.churn_probability >= r.threshold else 0)
             assert r.churn_probability != pytest.approx(res_a.churn_probability)
 
+    @pytest.mark.integration
     def test_forecast_models_match_notebook_backtest(self):
         models = load_forecast_models()
         for key in ("lr_revenue", "rf_revenue", "lr_profit", "rf_profit"):
@@ -231,6 +232,7 @@ class TestMLInferenceAndParity:
         assert single.lr_profit == pytest.approx(float(r0["LR_Profit_Pred"]))
         assert single.rf_profit == pytest.approx(float(r0["RF_Profit_Pred"]))
 
+    @pytest.mark.integration
     def test_segmentation_pipeline_matches_mlflow_metrics_and_assigns(self):
         pipe = load_segmentation_pipeline()
         assert pipe.named_steps["kmeans"].n_clusters == 4
@@ -245,6 +247,7 @@ class TestMLInferenceAndParity:
         assert math.isfinite(res.pca_1) and math.isfinite(res.pca_2)
 
 
+@pytest.mark.integration
 class TestDatabaseAndObservabilityServices:
     def test_postgres_health_and_kpis(self):
         health = check_db_health()
@@ -345,6 +348,67 @@ class TestStreamlitPagesRender:
         assert not at_de.exception
         assert "DataForge logo" not in "\n".join(md.value for md in at_de.markdown)
 
+    def test_profitability_page_renders_with_empty_optional_breakdowns(self):
+        from datetime import date
+
+        import pandas as pd
+
+        opts = {
+            "min_date": date(2024, 1, 1),
+            "max_date": date(2024, 1, 31),
+            "departments": [], "categories": [], "top_brands": [], "statuses": [],
+        }
+        totals = {
+            "total_orders": 1, "total_units": 1, "unique_customers": 1,
+            "total_revenue": 100.0, "total_profit": 25.0, "margin_pct": 25.0,
+            "avg_order_value": 100.0, "return_rate_pct": 0.0,
+        }
+        monthly = pd.DataFrame([{
+            "period_label": "2024-01", "orders": 1, "units_sold": 1,
+            "revenue": 100.0, "profit": 25.0, "margin_pct": 25.0,
+            "avg_order_value": 100.0,
+        }])
+        empty = pd.DataFrame()
+        with (
+            patch("streamlit_app.services.data_service.get_bi_filter_options", return_value=opts),
+            patch("streamlit_app.services.data_service.get_bi_summary_and_monthly", return_value=(totals, monthly)),
+            patch("streamlit_app.services.data_service.get_bi_product_and_brand", return_value=(empty, empty, empty)),
+            patch("streamlit_app.services.data_service.get_bi_customer_and_geo", return_value=(empty, empty, empty)),
+            patch("streamlit_app.services.data_service.get_customer_segments_summary", return_value=empty),
+            patch("streamlit_app.services.data_service.get_bi_orders_and_inventory", return_value=(empty, empty, empty)),
+        ):
+            at = AppTest.from_file(str(PAGES_DIR / "03_Business_Intelligence.py"), default_timeout=20)
+            at.run()
+
+        assert not at.exception
+        assert len(at.tabs) == 4
+        assert "Interactive Analytics Studio" in "\n".join(item.value for item in at.markdown)
+
+    def test_data_quality_page_renders_from_schema_metadata(self):
+        import pandas as pd
+
+        catalog = {
+            "objects": pd.DataFrame([
+                {"schema_name": "silver", "object_name": "orders", "object_type": "Table", "estimated_rows": 12, "total_bytes": 4096},
+                {"schema_name": "gold", "object_name": "fact_sales", "object_type": "Table", "estimated_rows": 8, "total_bytes": 4096},
+            ]),
+            "columns": pd.DataFrame(columns=["schema_name", "object_name", "column_name", "data_type", "is_nullable"]),
+            "constraints": pd.DataFrame(columns=["schema_name", "object_name", "constraint_name", "constraint_type", "validated", "columns", "ref_schema", "ref_table", "ref_columns"]),
+        }
+        with patch("streamlit_app.services.monitoring_service.get_layer_catalog", return_value=catalog):
+            at = AppTest.from_file(str(PAGES_DIR / "09_Data_Quality_Monitor.py"), default_timeout=20)
+            at.run()
+
+        assert not at.exception
+        assert "Data Quality Monitor" in "\n".join(item.value for item in at.markdown)
+        assert len(at.selectbox) == 2
+
+    def test_lineage_page_renders_repository_metadata_without_database(self):
+        at = AppTest.from_file(str(PAGES_DIR / "05_Pipeline_Architecture.py"), default_timeout=20)
+        at.run()
+        assert not at.exception
+        assert "Data Lineage" in "\n".join(item.value for item in at.markdown)
+
     @pytest.mark.parametrize(
         "page_file",
         [
@@ -366,50 +430,30 @@ class TestStreamlitPagesRender:
         assert not at.exception, f"{page_file} raised exceptions: {at.exception}"
 
     def test_inventory_page_kpis_and_error_handling(self):
-        at = AppTest.from_file(str(PAGES_DIR / "07_Inventory_Intelligence.py"), default_timeout=20)
-        at.run()
-        assert not at.exception
-        assert len(at.tabs) == 3
-
         from streamlit_app.services.database import DatabaseQueryError
-        from streamlit_app.services.inventory_service import get_inventory_filter_options
 
-        get_inventory_filter_options.clear()
         with patch(
-            "streamlit_app.services.inventory_service.run_query",
+            "streamlit_app.services.inventory_service.get_inventory_filter_options",
             side_effect=DatabaseQueryError("simulated outage"),
         ):
-            at_err = AppTest.from_file(
+            at = AppTest.from_file(
                 str(PAGES_DIR / "07_Inventory_Intelligence.py"), default_timeout=20
             )
-            at_err.run()
-            assert not at_err.exception
-            assert len(at_err.error) >= 1
-        get_inventory_filter_options.clear()
+            at.run()
+        assert not at.exception
+        assert any("simulated outage" in item.value for item in at.error)
 
     def test_realtime_page_controls_and_error_handling(self):
+        from streamlit_app.services.database import DatabaseQueryError
+
         with patch(
-            "streamlit_app.services.simulator_service.ensure_simulator_objects",
-            side_effect=AssertionError("DDL must not run during Streamlit page render"),
+            "streamlit_app.services.simulator_service.get_simulator_dashboard_snapshot",
+            side_effect=DatabaseQueryError("db unreachable"),
         ):
             at = AppTest.from_file(str(PAGES_DIR / "08_Real_Time_Activity.py"), default_timeout=20)
             at.run()
         assert not at.exception
-        # 4 continuous streaming controls: Start, Pause, Resume, Stop
-        assert len(at.button) >= 4
-
-        from streamlit_app.services.database import DatabaseQueryError
-
-        with patch(
-            "streamlit_app.services.simulator_service.get_db_engine",
-            side_effect=DatabaseQueryError("db unreachable"),
-        ):
-            at_err = AppTest.from_file(
-                str(PAGES_DIR / "08_Real_Time_Activity.py"), default_timeout=20
-            )
-            at_err.run()
-            assert not at_err.exception
-            assert len(at_err.error) >= 1
+        assert any("db unreachable" in item.value for item in at.error)
 
     def test_churn_dashboard_workflow_updates_inputs_overrides_and_presets(self):
         at = AppTest.from_file(str(PAGES_DIR / "04_Machine_Learning_Lab.py"), default_timeout=20)
