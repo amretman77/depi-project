@@ -122,6 +122,16 @@ with tab_churn:
         "Account_Age": 360,
     }
 
+    # Streamlit may clear widget-backed state on page navigation while this
+    # non-widget sample marker persists. These two values are read before their
+    # number_input widgets render, so restore their preset defaults first.
+    st.session_state.setdefault(
+        "churn_total_orders", int(_DEFAULT_CHURN_INPUTS["Total_Orders"])
+    )
+    st.session_state.setdefault(
+        "churn_total_spent", float(_DEFAULT_CHURN_INPUTS["Total_Spent"])
+    )
+
     def _apply_churn_preset(preset: dict[str, object], sample_label: str) -> None:
         orders = int(preset["Total_Orders"])
         spent = float(preset["Total_Spent"])
