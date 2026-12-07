@@ -356,6 +356,8 @@ class TestStreamlitPagesRender:
             "06_Pipeline_Monitoring.py",
             "07_Inventory_Intelligence.py",
             "08_Real_Time_Activity.py",
+            "09_Data_Quality_Monitor.py",
+            "12_ML_Model_Performance.py",
         ],
     )
     def test_page_renders_without_exception(self, page_file: str):

@@ -64,6 +64,11 @@ PAGES = {
             icon=":material/model_training:",
         ),
         st.Page(
+            "pages/12_ML_Model_Performance.py",
+            title="ML Model Performance",
+            icon=":material/query_stats:",
+        ),
+        st.Page(
             "pages/08_Real_Time_Activity.py",
             title="Real-Time Activity",
             icon=":material/sensors:",
@@ -77,13 +82,18 @@ PAGES = {
         ),
         st.Page(
             "pages/05_Pipeline_Architecture.py",
-            title="Pipeline Architecture",
+            title="Data Lineage",
             icon=":material/account_tree:",
         ),
         st.Page(
             "pages/06_Pipeline_Monitoring.py",
-            title="Pipeline Monitoring",
+            title="Data Freshness Monitor",
             icon=":material/vital_signs:",
+        ),
+        st.Page(
+            "pages/09_Data_Quality_Monitor.py",
+            title="Data Quality Monitor",
+            icon=":material/verified:",
         ),
     ],
 }

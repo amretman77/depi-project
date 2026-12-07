@@ -27,11 +27,13 @@ from streamlit_app.services.airflow_service import (  # noqa: E402
     get_warehouse_inventory_and_freshness,
     parse_airflow_local_logs,
 )
+from streamlit_app.services.database import DatabaseQueryError  # noqa: E402
+from streamlit_app.services.monitoring_service import get_data_freshness  # noqa: E402
 from streamlit_app.utils.formatting import format_number  # noqa: E402
 
 render_page_header(
-    eyebrow="06 · PIPELINE MONITORING",
-    title="Observability & Warehouse Health",
+    eyebrow="DATAFORGE · DATA FRESHNESS",
+    title="Data Freshness Monitor & Pipeline Health",
     subtitle=(
         "Honest runtime telemetry across PostgreSQL schemas, Gold data freshness, "
         "Airflow DAG status/logs, dbt run metadata, Parquet staging, and Kafka stream cursors."
@@ -148,17 +150,34 @@ else:
 # ---------------------------------------------------------------------------
 if db_health.get("connected"):
     render_section_header(
-        "Warehouse Freshness & Kafka Stream State",
-        "Real timestamps and cursor offsets from PostgreSQL",
+        "Per-object freshness across Bronze, Silver, Gold, and dbt",
+        "Airflow stage completion is used only as a labeled freshness proxy where available",
     )
+    try:
+        freshness_df = get_data_freshness(tasks_df)
+    except (DatabaseQueryError, OSError, ValueError) as exc:
+        freshness_df = None
+        st.error(f"Could not evaluate the available freshness signals: {exc}")
+    if freshness_df is not None and not freshness_df.empty:
+        layer_counts = freshness_df.groupby(["schema", "status"]).size().unstack(fill_value=0)
+        st.dataframe(layer_counts.reset_index(), width="stretch", hide_index=True)
+        st.dataframe(freshness_df, width="stretch", hide_index=True)
+        stale_count = int((freshness_df["status"] == "Stale").sum())
+        unknown_count = int((freshness_df["status"] == "Unknown").sum())
+        if stale_count:
+            st.warning(f"{stale_count} object(s) have a stale or failed latest stage signal.")
+        if unknown_count:
+            st.info(f"{unknown_count} object(s) have no reliable update timestamp. In particular, this DAG does not record Bronze table ingestion times.")
+
+    render_section_header("Business event time (not load time) & Kafka stream state", "Source event timestamps are not interpreted as table-update timestamps.")
     fresh = warehouse["freshness"]
     f_col1, f_col2 = st.columns([1.0, 1.1], gap="medium")
     with f_col1:
         fresh_rows = [
-            {"checkpoint": "gold.fact_sales (max order date)", "latest_timestamp": fresh["max_order_date"]},
-            {"checkpoint": "gold.fact_events (max event_ts)", "latest_timestamp": fresh["max_event_ts"]},
-            {"checkpoint": "silver.orders (max created_at)", "latest_timestamp": fresh["max_silver_order_ts"]},
-            {"checkpoint": "bronze.orders (max created_at)", "latest_timestamp": fresh["max_bronze_order_ts"]},
+            {"business event": "gold.fact_sales · max order date", "latest event time": fresh["max_order_date"]},
+            {"business event": "gold.fact_events · max event_ts", "latest event time": fresh["max_event_ts"]},
+            {"business event": "silver.orders · max source created_at", "latest event time": fresh["max_silver_order_ts"]},
+            {"business event": "bronze.orders · max source created_at", "latest event time": fresh["max_bronze_order_ts"]},
         ]
         st.dataframe(fresh_rows, width="stretch", hide_index=True)
 
