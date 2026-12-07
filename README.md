@@ -1311,7 +1311,13 @@ The repository includes a production-grade dark analytics and machine learning w
 - **05 · Pipeline Architecture**: Interactive Medallion + Kafka streaming + dbt + ML data lineage diagram and layer footprint.
 - **06 · Pipeline Monitoring**: PostgreSQL health & latency, schema row counts, data freshness timestamps, Kafka `stream.state` cursors, dbt `run_results.json`, Parquet staging inventory, and Airflow REST API probe with historical local log fallback.
 
-### Launch Instructions
+### Desktop Control Center
+
+On Debian GNOME, open **DataForge** from the Applications menu to launch the native GTK4 control center. Use **Start Services** to start the existing Docker Compose stack without opening Streamlit, **Open Dashboard** to open Streamlit in a dedicated browser app window, and **Stop Services** to stop DataForge-started services and close the dashboard. Closing the control center leaves services running. Compose volumes and data are preserved.
+
+The desktop window uses the system GTK4/libadwaita Python bindings and the existing project logo. The DataForge desktop entry is `dataforge.desktop`; the control center can be pinned to the GNOME dock from its running-window menu.
+
+### Manual Streamlit Launch
 
 ```bash
 # Ensure PostgreSQL is running and .env is configured
