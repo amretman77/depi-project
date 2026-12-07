@@ -1313,9 +1313,9 @@ The repository includes a production-grade dark analytics and machine learning w
 
 ### Desktop Control Center
 
-On Debian GNOME, open **DataForge** from the Applications menu to launch the native GTK4 control center. Use **Start Services** to start the existing Docker Compose stack without opening Streamlit, **Open Dashboard** to open Streamlit in a dedicated browser app window, and **Stop Services** to stop DataForge-started services and close the dashboard. Closing the control center leaves services running. Compose volumes and data are preserved.
+On Debian GNOME, open **DataForge** from the Applications menu to launch the native GTK4 control center. Use **Start Services** to start the existing Docker Compose project and wait for its health checks, **Open Dashboard** to show Streamlit inside the control center window, and **Stop Services** to run `docker compose down` for the same `airflow` project. Stopping removes that project's containers and network; Compose volumes and PostgreSQL data remain intact. Closing the control center leaves services running.
 
-The desktop window uses the system GTK4/libadwaita Python bindings and the existing project logo. The DataForge desktop entry is `dataforge.desktop`; the control center can be pinned to the GNOME dock from its running-window menu.
+The desktop window uses the system GTK4/libadwaita and WebKitGTK 6 Python bindings, plus the existing project logo. Install Debian package `gir1.2-webkit-6.0` if its bindings are not present. The DataForge desktop entry is `dataforge.desktop`; the control center can be pinned to the GNOME dock from its running-window menu.
 
 ### Manual Streamlit Launch
 

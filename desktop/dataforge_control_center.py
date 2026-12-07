@@ -12,6 +12,11 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
+try:
+    gi.require_version("WebKit", "6.0")
+    from gi.repository import WebKit
+except (ValueError, ImportError):  # A clear in-app error is shown if bindings are missing.
+    WebKit = None
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 
@@ -67,6 +72,8 @@ window {
 .df-dot-running { color: #47d7a0; }
 .df-dot-stopped { color: #8493a5; }
 .df-dot-starting { color: #f2bd61; }
+.df-dot-stopping { color: #ef8b75; }
+.df-dot-unavailable { color: #ef7183; }
 .df-action {
   min-height: 146px;
   padding: 18px;
@@ -99,6 +106,12 @@ window {
   border-radius: 12px;
 }
 .df-footer { color: #63758a; font-size: 11px; }
+.df-dashboard-toolbar { padding: 10px 18px; border-bottom: 1px solid rgba(151, 179, 210, 0.13); }
+.df-home-button { border-radius: 12px; }
+.df-webview { background: #0b111b; }
+.df-loading { color: #b7c5d5; padding: 12px; }
+@keyframes df-pulse { 0% { opacity: 0.48; } 50% { opacity: 1; } 100% { opacity: 0.48; } }
+.df-dot-starting, .df-dot-stopping { animation: df-pulse 1.25s ease-in-out infinite; }
 """
 
 
@@ -107,9 +120,8 @@ class DataForgeControlCenter(Adw.Application):
         super().__init__(application_id="org.depi.dataforge")
         self.window: Adw.ApplicationWindow | None = None
         self.status_name = "Stopped"
-        self.owned_services: list[str] = []
         self.dashboard_running = False
-        self.dashboard_window_open = False
+        self.compose_containers = 0
         self.busy = False
         self.status_pending = False
         self.action_error: str | None = None
@@ -136,6 +148,12 @@ class DataForgeControlCenter(Adw.Application):
         header.set_title_widget(header_title)
         root.append(header)
 
+        self.page_stack = Gtk.Stack()
+        self.page_stack.set_vexpand(True)
+        self.page_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.page_stack.set_transition_duration(240)
+        root.append(self.page_stack)
+
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_vexpand(True)
@@ -148,7 +166,8 @@ class DataForgeControlCenter(Adw.Application):
         content.set_margin_bottom(24)
         content.add_css_class("df-content")
         scroll.set_child(content)
-        root.append(scroll)
+        self.page_stack.add_named(scroll, "home")
+        self._build_dashboard_page()
         self.window.set_content(root)
 
         self._build_brand(content)
@@ -163,6 +182,42 @@ class DataForgeControlCenter(Adw.Application):
         self.window.present()
         self._refresh_status()
         GLib.timeout_add_seconds(4, self._schedule_status_refresh)
+
+    def _build_dashboard_page(self) -> None:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        toolbar.add_css_class("df-dashboard-toolbar")
+        home = Gtk.Button(label="Home")
+        home.set_icon_name("go-previous-symbolic")
+        home.add_css_class("df-home-button")
+        home.connect("clicked", self._show_home)
+        toolbar.append(home)
+        self.dashboard_loading = Gtk.Spinner()
+        toolbar.append(self.dashboard_loading)
+        self.dashboard_page_status = Gtk.Label(label="DataForge Dashboard")
+        self.dashboard_page_status.add_css_class("df-status-detail")
+        self.dashboard_page_status.set_hexpand(True)
+        self.dashboard_page_status.set_xalign(0)
+        toolbar.append(self.dashboard_page_status)
+        page.append(toolbar)
+
+        if WebKit is None:
+            message = Gtk.Label(
+                label="The embedded dashboard needs Debian package gir1.2-webkit-6.0."
+            )
+            message.add_css_class("df-loading")
+            message.set_wrap(True)
+            page.append(message)
+            self.web_view = None
+        else:
+            self.web_view = WebKit.WebView()
+            self.web_view.add_css_class("df-webview")
+            self.web_view.set_hexpand(True)
+            self.web_view.set_vexpand(True)
+            self.web_view.connect("load-changed", self._dashboard_load_changed)
+            self.web_view.connect("load-failed", self._dashboard_load_failed)
+            page.append(self.web_view)
+        self.page_stack.add_named(page, "dashboard")
 
     def _install_css(self) -> None:
         if self._style_installed:
@@ -289,7 +344,7 @@ class DataForgeControlCenter(Adw.Application):
             "Start Services", "Start the Compose stack in the background", "media-playback-start-symbolic", "df-action-start", self._start_services
         )
         self.open_button = self._action_button(
-            "Open Dashboard", "Open Streamlit in its own app window", "view-grid-symbolic", "", self._open_dashboard
+            "Open Dashboard", "Show Streamlit inside this window", "view-grid-symbolic", "", self._open_dashboard
         )
         self.stop_button = self._action_button(
             "Stop Services", "Stop DataForge-managed services safely", "media-playback-stop-symbolic", "df-action-stop", self._stop_services
@@ -341,27 +396,30 @@ class DataForgeControlCenter(Adw.Application):
         return GLib.SOURCE_REMOVE
 
     def _set_services_status(self, state: str, detail: str) -> None:
-        self.status_name = state if state in {"Running", "Stopped", "Starting"} else "Stopped"
+        self.status_name = state if state in {"Running", "Stopped", "Starting", "Stopping", "Unavailable"} else "Unavailable"
         self.status_label.set_text(self.status_name)
         self.status_detail.set_text(detail)
-        for css_class in ("df-dot-running", "df-dot-stopped", "df-dot-starting"):
+        for css_class in (
+            "df-dot-running", "df-dot-stopped", "df-dot-starting",
+            "df-dot-stopping", "df-dot-unavailable",
+        ):
             self.status_dot.remove_css_class(css_class)
         css_class = {
             "Running": "df-dot-running",
             "Stopped": "df-dot-stopped",
             "Starting": "df-dot-starting",
+            "Stopping": "df-dot-stopping",
+            "Unavailable": "df-dot-unavailable",
         }[self.status_name]
         self.status_dot.add_css_class(css_class)
         self._update_buttons()
 
     def _update_buttons(self) -> None:
         disabled = self.busy
-        self.start_button.set_sensitive(not disabled and self.status_name != "Running")
+        self.start_button.set_sensitive(not disabled and self.status_name not in {"Running", "Unavailable"})
         self.open_button.set_sensitive(not disabled and self.status_name == "Running")
         self.stop_button.set_sensitive(
-            not disabled and bool(
-                self.owned_services or self.dashboard_running or self.dashboard_window_open
-            )
+            not disabled and (self.compose_containers > 0 or self.dashboard_running)
         )
 
     def _show_error(self, message: str | None) -> None:
@@ -393,9 +451,7 @@ class DataForgeControlCenter(Adw.Application):
             except Exception as exc:
                 payload = {
                     "status": "Stopped",
-                    "owned_services": [],
                     "dashboard_running": False,
-                    "dashboard_window_open": False,
                 }
                 error = f"Could not read Compose status: {exc}"
             GLib.idle_add(self._apply_status, payload, error)
@@ -404,22 +460,21 @@ class DataForgeControlCenter(Adw.Application):
 
     def _apply_status(self, payload: dict, error: str | None) -> bool:
         self.status_pending = False
-        self.owned_services = payload.get("owned_services", [])
         self.dashboard_running = bool(payload.get("dashboard_running"))
-        self.dashboard_window_open = bool(payload.get("dashboard_window_open"))
-        state = payload.get("status", "Stopped")
+        self.compose_containers = int(payload.get("containers", 0) or 0)
+        state = "Unavailable" if error else payload.get("status", "Unavailable")
         if error:
             detail = error
         elif state == "Running":
-            detail = (
-                "All required Compose services are healthy."
-                if self.owned_services
-                else "All services are healthy; DataForge will leave the pre-existing stack alone."
-            )
+            detail = "All required DataForge Compose services are healthy."
         elif state == "Starting":
             detail = "Services are partially available or still becoming healthy."
         else:
-            detail = "Start Services to bring up the project stack."
+            detail = (
+                "Services are stopped. Stop Services will remove their containers and network."
+                if self.compose_containers
+                else "Start Services to bring up the project stack."
+            )
         self._show_error(self.action_error or error)
         self._set_services_status(state, detail)
         return GLib.SOURCE_REMOVE
@@ -451,6 +506,8 @@ class DataForgeControlCenter(Adw.Application):
         self.busy = True
         if action == "start":
             self._set_services_status("Starting", detail)
+        elif action == "stop":
+            self._set_services_status("Stopping", detail)
         else:
             self.status_detail.set_text(detail)
         self._set_busy(True, detail)
@@ -494,11 +551,11 @@ class DataForgeControlCenter(Adw.Application):
         elif action == "start":
             self._append_log("Services started successfully. The dashboard was not opened.")
         elif action == "dashboard":
-            self._append_log("Dashboard opened in its standalone app window.")
-        elif self.owned_services:
-            self._append_log("DataForge dashboard and owned services stopped safely.")
+            self._append_log("Dashboard loaded inside the DataForge Control Center.")
+            self._show_dashboard()
         else:
-            self._append_log("DataForge dashboard stopped; pre-existing Compose services were left running.")
+            self.page_stack.set_visible_child_name("home")
+            self._append_log("DataForge Compose containers and network were removed; volumes were preserved.")
         self._refresh_status()
         return GLib.SOURCE_REMOVE
 
@@ -507,6 +564,31 @@ class DataForgeControlCenter(Adw.Application):
 
     def _open_dashboard(self, *_args) -> None:
         self._run_action([str(START_SCRIPT), "--dashboard-only"], "dashboard", "Opening dashboard…")
+
+    def _show_dashboard(self) -> None:
+        if self.web_view is None:
+            self._show_error("Install gir1.2-webkit-6.0 to display the dashboard inside this window.")
+            self.page_stack.set_visible_child_name("home")
+            return
+        self.page_stack.set_visible_child_name("dashboard")
+        self.dashboard_page_status.set_text("Loading DataForge Dashboard…")
+        self.dashboard_loading.start()
+        self.web_view.load_uri("http://127.0.0.1:8501")
+
+    def _show_home(self, *_args) -> None:
+        self.dashboard_loading.stop()
+        self.page_stack.set_visible_child_name("home")
+
+    def _dashboard_load_changed(self, _view, event) -> None:
+        if event == WebKit.LoadEvent.FINISHED:
+            self.dashboard_loading.stop()
+            self.dashboard_page_status.set_text("DataForge Dashboard")
+
+    def _dashboard_load_failed(self, _view, _event, failing_uri, error) -> bool:
+        self.dashboard_loading.stop()
+        self.dashboard_page_status.set_text("Dashboard failed to load")
+        self._show_error(f"Could not load {failing_uri}: {error.message}")
+        return False
 
     def _stop_services(self, *_args) -> None:
         self._run_action([str(STOP_SCRIPT)], "stop", "Stopping DataForge services…")
