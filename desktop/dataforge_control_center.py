@@ -18,7 +18,7 @@ try:
     from gi.repository import WebKit
 except (ValueError, ImportError):
     WebKit = None
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -26,15 +26,16 @@ START_SCRIPT = PROJECT_ROOT / "scripts" / "dataforge-start.sh"
 STOP_SCRIPT = PROJECT_ROOT / "scripts" / "dataforge-stop.sh"
 STATUS_SCRIPT = START_SCRIPT
 LOG_LIMIT = 14_000
+DEFAULT_WINDOW_SIZE = (1240, 860)
 
 CSS = b"""
 window, .df-root { background: #080e18; color: #e9f2fc; }
 .df-sidebar {
-  min-width: 166px; padding: 17px 11px 13px;
+  min-width: 160px; padding: 15px 10px 12px;
   background: linear-gradient(180deg, #0d1726 0%, #0a111d 100%);
   border-right: 1px solid rgba(120, 160, 205, .14);
 }
-.df-brand-row { padding: 2px 3px 12px; }
+.df-brand-row { padding: 2px 2px 10px; }
 .df-brand-name { color: #f3f8ff; font-size: 15px; font-weight: 750; letter-spacing: .2px; }
 .df-brand-subtitle { color: #8195ad; font-size: 9px; }
 .df-nav-heading { color: #61748c; font-size: 8px; font-weight: 700; letter-spacing: 1.5px; padding: 9px 8px 5px; }
@@ -56,24 +57,25 @@ window, .df-root { background: #080e18; color: #e9f2fc; }
 .df-header-title { color: #dce8f5; font-size: 12px; font-weight: 700; letter-spacing: 1.4px; }
 .df-header-kicker { color: #6e829a; font-size: 10px; }
 .df-page-scroll { background: transparent; }
-.df-content { padding: 26px 30px 24px; }
+.df-content { padding: 14px 16px 10px; }
 .df-hero {
-  min-height: 224px; padding: 26px 30px;
+  min-height: 178px; padding: 17px 16px;
   border-radius: 22px; border: 1px solid rgba(92, 156, 213, .23);
   background: linear-gradient(112deg, rgba(15, 36, 61, .98), rgba(13, 29, 49, .96) 54%, rgba(11, 28, 48, .9));
   box-shadow: 0 18px 48px rgba(0, 0, 0, .22);
   animation: df-hero-glow 13s ease-in-out infinite alternate;
 }
-.df-hero-copy { padding: 6px 0; }
+.df-hero-copy { padding: 4px 0; }
+.df-hero-layout > flowboxchild { padding: 0; background: transparent; }
+.df-hero-logo { margin: 2px 0 1px; }
 .df-hero-eyebrow { color: #71c8f4; font-size: 9px; font-weight: 750; letter-spacing: 2.1px; }
-.df-hero-title { color: #f6fbff; font-size: 37px; font-weight: 850; letter-spacing: 2.4px; }
 .df-hero-subtitle { color: #9bb3cb; font-size: 13px; }
 .df-hero-tagline { color: #e5f3ff; font-size: 17px; font-weight: 550; padding-top: 8px; }
-.df-hero-visual { min-width: 250px; }
+.df-hero-visual { min-width: 0; }
 .df-section-heading { color: #e5effa; font-size: 13px; font-weight: 700; }
 .df-section-caption { color: #71859d; font-size: 10px; }
 .df-status-card {
-  padding: 16px 20px; border-radius: 16px;
+  padding: 14px 18px; border-radius: 16px;
   border: 1px solid rgba(120, 160, 205, .16);
   background: linear-gradient(105deg, rgba(18, 31, 47, .92), rgba(14, 25, 39, .92));
 }
@@ -96,7 +98,7 @@ window, .df-root { background: #080e18; color: #e9f2fc; }
 .df-progress progress { background: #35b9ee; border-radius: 5px; }
 .df-controls-grid { margin-top: 1px; }
 .df-action {
-  min-height: 126px; padding: 15px 14px; border-radius: 16px;
+  min-height: 118px; padding: 13px 14px; border-radius: 16px;
   background: linear-gradient(145deg, rgba(18, 31, 47, .97), rgba(13, 24, 37, .97));
   border: 1px solid rgba(115, 151, 187, .18); color: #edf5fc;
   box-shadow: 0 8px 22px rgba(0, 0, 0, .12);
@@ -152,8 +154,8 @@ class DataForgeControlCenter(Adw.Application):
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         self._install_css()
         self.window = Adw.ApplicationWindow(application=self, title="DataForge")
-        self.window.set_default_size(1240, 860)
-        self.window.set_size_request(960, 680)
+        self.window.set_default_size(*DEFAULT_WINDOW_SIZE)
+        self.window.set_size_request(800, 560)
         self.window.connect("close-request", self._on_close_request)
 
         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -199,15 +201,15 @@ class DataForgeControlCenter(Adw.Application):
         self.sidebar = sidebar
         sidebar.set_hexpand(False)
         sidebar.set_halign(Gtk.Align.START)
-        sidebar.set_size_request(166, -1)
+        sidebar.set_size_request(160, -1)
         sidebar.set_vexpand(True)
         sidebar.add_css_class("df-sidebar")
 
-        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
         brand.add_css_class("df-brand-row")
         logo_path = PROJECT_ROOT / "assets" / "logo_icon.png"
         logo = Gtk.Image.new_from_file(str(logo_path))
-        logo.set_pixel_size(34)
+        logo.set_pixel_size(28)
         logo.set_valign(Gtk.Align.CENTER)
         brand.append(logo)
         brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
@@ -218,6 +220,8 @@ class DataForgeControlCenter(Adw.Application):
         subtitle = Gtk.Label(label="Data Engineering Platform")
         subtitle.add_css_class("df-brand-subtitle")
         subtitle.set_halign(Gtk.Align.START)
+        subtitle.set_max_width_chars(15)
+        subtitle.set_ellipsize(Pango.EllipsizeMode.END)
         brand_text.append(subtitle)
         brand.append(brand_text)
         sidebar.append(brand)
@@ -308,11 +312,14 @@ class DataForgeControlCenter(Adw.Application):
 
     def _build_home(self) -> None:
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=17)
-        content.set_margin_start(28)
-        content.set_margin_end(28)
-        content.set_margin_top(23)
-        content.set_margin_bottom(20)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        content.set_margin_top(16)
+        content.set_margin_bottom(12)
+        content.set_vexpand(True)
+        content.set_valign(Gtk.Align.FILL)
         content.add_css_class("df-content")
+        self.home_content = content
         self.home_page.set_child(content)
         self._build_hero(content)
         self._build_status_card(content)
@@ -324,11 +331,23 @@ class DataForgeControlCenter(Adw.Application):
         content.append(footer)
 
     def _build_hero(self, parent: Gtk.Box) -> None:
-        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=15)
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.hero = hero
         hero.set_hexpand(True)
         hero.add_css_class("df-hero")
+        layout = Gtk.FlowBox()
+        layout.set_selection_mode(Gtk.SelectionMode.NONE)
+        layout.set_homogeneous(False)
+        layout.set_min_children_per_line(1)
+        layout.set_max_children_per_line(2)
+        layout.set_column_spacing(10)
+        layout.set_row_spacing(0)
+        layout.set_hexpand(True)
+        layout.add_css_class("df-hero-layout")
+        self.hero_layout = layout
+        hero.append(layout)
         copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        self.hero_copy = copy
         copy.set_hexpand(True)
         copy.set_valign(Gtk.Align.CENTER)
         copy.add_css_class("df-hero-copy")
@@ -336,11 +355,18 @@ class DataForgeControlCenter(Adw.Application):
         eyebrow.add_css_class("df-hero-eyebrow")
         eyebrow.set_halign(Gtk.Align.START)
         copy.append(eyebrow)
-        title = Gtk.Label()
-        title.set_markup('<span>DATA</span><span foreground="#4bcaff">FORGE</span>')
-        title.add_css_class("df-hero-title")
-        title.set_halign(Gtk.Align.START)
-        copy.append(title)
+        logo = self._scaled_logo(
+            PROJECT_ROOT / "assets" / "logo_monochrome_white.png", max_width=270, max_height=59
+        )
+        self.hero_logo = logo
+        logo.add_css_class("df-hero-logo")
+        logo_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        logo_row.set_halign(Gtk.Align.START)
+        logo_row.set_hexpand(False)
+        logo_row.set_size_request(270, 59)
+        self.hero_logo_row = logo_row
+        logo_row.append(logo)
+        copy.append(logo_row)
         subtitle = Gtk.Label(label="Data Engineering Platform")
         subtitle.add_css_class("df-hero-subtitle")
         subtitle.set_halign(Gtk.Align.START)
@@ -349,23 +375,40 @@ class DataForgeControlCenter(Adw.Application):
         tagline.add_css_class("df-hero-tagline")
         tagline.set_halign(Gtk.Align.START)
         copy.append(tagline)
-        hero.append(copy)
+        layout.insert(copy, -1)
 
         self.hero_visual = Gtk.DrawingArea()
-        self.hero_visual.set_content_width(290)
-        self.hero_visual.set_content_height(178)
+        self.hero_visual.set_content_width(200)
+        self.hero_visual.set_content_height(150)
         self.hero_visual.set_hexpand(True)
         self.hero_visual.set_valign(Gtk.Align.CENTER)
         self.hero_visual.set_draw_func(self._draw_hero_visual)
         self.hero_visual.add_css_class("df-hero-visual")
-        hero.append(self.hero_visual)
+        layout.insert(self.hero_visual, -1)
         parent.append(hero)
 
     @staticmethod
+    def _scaled_logo(path: Path, max_width: int, max_height: int) -> Gtk.Picture:
+        source = GdkPixbuf.Pixbuf.new_from_file(str(path))
+        scale = min(max_width / source.get_width(), max_height / source.get_height())
+        width = max(1, round(source.get_width() * scale))
+        height = max(1, round(source.get_height() * scale))
+        scaled = source.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR)
+        texture = Gdk.Texture.new_for_pixbuf(scaled)
+        picture = Gtk.Picture.new_for_paintable(texture)
+        picture.set_can_shrink(True)
+        picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        picture.set_size_request(width, height)
+        picture.set_hexpand(False)
+        picture.set_halign(Gtk.Align.START)
+        return picture
+
+    @staticmethod
     def _draw_hero_visual(_area, cr, width: int, height: int) -> None:
-        sx, sy = width / 320.0, height / 190.0
+        scale = min(width / 320.0, height / 190.0, 1.0)
         cr.save()
-        cr.scale(sx, sy)
+        cr.translate((width - 320 * scale) / 2, (height - 190 * scale) / 2)
+        cr.scale(scale, scale)
 
         for radius, alpha in ((86, .025), (61, .035), (37, .045)):
             cr.set_source_rgba(.16, .65, .94, alpha)
@@ -458,6 +501,7 @@ class DataForgeControlCenter(Adw.Application):
 
     def _build_status_card(self, parent: Gtk.Box) -> None:
         card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=13)
+        self.status_card = card
         card.set_hexpand(True)
         card.add_css_class("df-status-card")
         card.append(self.status_dot)
@@ -547,6 +591,7 @@ class DataForgeControlCenter(Adw.Application):
 
     def _build_activity_log(self) -> None:
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        self.activity_panel = panel
         panel.add_css_class("df-activity")
         heading_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         heading = Gtk.Label(label="Activity log")
@@ -571,12 +616,12 @@ class DataForgeControlCenter(Adw.Application):
         self.log_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self.log_view.add_css_class("df-log")
         log_scroll = Gtk.ScrolledWindow()
-        log_scroll.set_min_content_height(122)
-        log_scroll.set_max_content_height(172)
+        log_scroll.set_min_content_height(96)
+        log_scroll.set_vexpand(True)
         log_scroll.set_child(self.log_view)
         log_scroll.add_css_class("df-log-scroll")
         panel.append(log_scroll)
-        self.activity_panel = panel
+        panel.set_vexpand(True)
 
     def _append_log(self, message: str, level: str = "INFO") -> None:
         line = message.strip()
